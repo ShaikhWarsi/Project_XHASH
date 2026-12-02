@@ -124,7 +124,7 @@ function generateMockTrades(result: ExtendedBacktestResult): TradeItem[] {
         date: result.timestamps[i]?.split(/[T ]/)[0] ?? String(i),
         side: change > 0 ? 'BUY' : 'SELL',
         pnl: change,
-        qty: Math.max(1, Math.floor(Math.random() * 20) + 1),
+        qty: Math.max(1, Math.round((Math.abs(change) / Math.max(result.equity_curve[i], 1)) * 100)),
         price: result.equity_curve[i],
         symbol: 'PORTFOLIO',
       })
@@ -170,8 +170,12 @@ function computeSymbolBreakdown(trades: TradeItem[]): SymbolBreakdownItem[] {
 }
 
 function generateMockRegimeBreakdown(trades: TradeItem[]): RegimeBreakdownItem[] {
-  return REGIME_NAMES.map((regime) => {
-    const t = trades.filter(() => Math.random() > 0.6)
+  return REGIME_NAMES.map((regime, idx) => {
+    const t = trades.filter((x) => {
+      if (idx === 0) return x.pnl > 0
+      if (idx === 1) return x.pnl < 0
+      return x.pnl === 0
+    })
     const win = t.filter((x) => x.pnl > 0).length
     const avgRet = t.length > 0 ? t.reduce((s, x) => s + x.pnl, 0) / t.length : 0
     return { regime, trades: t.length, win_rate: t.length > 0 ? win / t.length : 0, avg_return: avgRet, sharpe: 0 }

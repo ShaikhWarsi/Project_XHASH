@@ -24,6 +24,11 @@ vi.mock('../store/signals', () => ({
 }))
 
 vi.mock('../api/client', () => ({
+  api: {
+    get: vi.fn().mockResolvedValue({ data: {} }),
+    post: vi.fn().mockResolvedValue({ data: {} }),
+  },
+  getApiKey: vi.fn(() => ''),
   connectDashboardSSE: vi.fn(() => ({
     close: vi.fn(),
   })),

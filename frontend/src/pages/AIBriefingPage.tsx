@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import Card from '../components/ui/Card'
 import Spinner from '../components/Spinner'
 import { RefreshCw } from 'lucide-react'
+import { api } from '../api/client'
 
 interface BriefingData {
   regime: string
@@ -20,9 +21,7 @@ export default function AIBriefingPage() {
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/api/ai/briefing')
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const json = await res.json()
+      const { data: json } = await api.get('/ai/briefing')
       setData({
         regime: json.regime || 'Unknown',
         portfolio_summary: json.portfolio_summary || '',

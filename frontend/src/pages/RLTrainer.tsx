@@ -31,15 +31,8 @@ interface Checkpoint {
   savedAt: string
 }
 
-function mockRewardEpisodes(n: number): number[] {
-  const eps: number[] = []
-  let r = -0.5
-  for (let i = 0; i < n; i++) {
-    r += (Math.random() - 0.3) * 0.3
-    r = Math.min(1, Math.max(-1, r))
-    eps.push(r)
-  }
-  return eps
+function mockRewardEpisodes(_n: number): number[] {
+  return []
 }
 
 export default function RLTrainer() {

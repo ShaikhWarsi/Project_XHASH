@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import StrategyBuilder from '../components/StrategyBuilder'
 import type { Strategy } from '../components/StrategyBuilder'
 import { useToastStore } from '../store/toast'
+import { api } from '../api/client'
 
 export default function StrategyLab() {
   const navigate = useNavigate()
@@ -16,23 +17,13 @@ export default function StrategyLab() {
     }
     setTranslating(true)
     try {
-      const conditions = {
-        entry: strategy.entryConditions.map(c => `${c.source}.${c.indicator} ${c.operator} ${c.value}`),
-        exit: strategy.exitConditions.map(c => `${c.source}.${c.indicator} ${c.operator} ${c.value}`),
-      }
-      const res = await fetch('/api/finscript/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tickers: strategy.tickers,
-          timeframe: strategy.timeframe,
-          entryConditions: strategy.entryConditions,
-          exitConditions: strategy.exitConditions,
-          name: strategy.name,
-        }),
+      const { data: result } = await api.post('/finscript/evaluate', {
+        tickers: strategy.tickers,
+        timeframe: strategy.timeframe,
+        entryConditions: strategy.entryConditions,
+        exitConditions: strategy.exitConditions,
+        name: strategy.name,
       })
-      if (!res.ok) throw new Error('FinScript translation failed')
-      const result = await res.json()
       const finscriptCode = result.code || ''
       const params = new URLSearchParams({
         tickers: strategy.tickers.join(','),
@@ -42,7 +33,7 @@ export default function StrategyLab() {
         entryConditions: JSON.stringify(strategy.entryConditions),
         exitConditions: JSON.stringify(strategy.exitConditions),
       })
-      navigate(`/backtest?${params.toString()}`)
+      navigate(`/strategy/backtest?${params.toString()}`)
       addToast(`Running backtest for "${strategy.name}" with ${strategy.entryConditions.length} entry + ${strategy.exitConditions.length} exit conditions`, 'info')
     } catch (e: unknown) {
       addToast(`Failed to translate strategy: ${(e as Error).message}`, 'error')

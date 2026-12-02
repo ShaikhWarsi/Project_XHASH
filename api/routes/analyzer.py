@@ -18,11 +18,13 @@ router = APIRouter(prefix="/analyzer", tags=["analyzer"])
 @router.get("/logs")
 async def get_analyzer_logs(
     limit: int = Query(50),
+    offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_latency_db),
 ):
     result = await session.execute(
         select(OrderLatency)
         .order_by(OrderLatency.timestamp.desc())
+        .offset(offset)
         .limit(limit)
     )
     logs = result.scalars().all()

@@ -1,6 +1,8 @@
 from __future__ import annotations
 import asyncio
+import hmac
 import logging
+import math
 import os
 import time
 
@@ -13,6 +15,27 @@ from api.services.motd_service import get_motd
 from api.websocket_manager import manager
 
 DEV_MODE = os.getenv("DEV_MODE", "true").lower() in ("true", "1", "yes")
+
+
+async def _verify_ws_auth(websocket: WebSocket) -> bool:
+    """Enforce API key authentication on WebSocket handshakes when auth is enabled."""
+    if os.environ.get("AUTH_DISABLED", "").lower() in ("1", "true", "yes"):
+        return True
+    expected = (
+        getattr(getattr(websocket, "app", None), "state", None)
+        and getattr(websocket.app.state, "api_key", None)
+    ) or os.environ.get("TRADING_ENGINE_API_KEY") or os.environ.get("API_KEY")
+    if not expected:
+        return True
+    token = websocket.query_params.get("api_key", "")
+    if not token:
+        auth_hdr = websocket.headers.get("authorization", "")
+        if auth_hdr.lower().startswith("bearer "):
+            token = auth_hdr[7:].strip()
+    if token and hmac.compare_digest(token, expected):
+        return True
+    await websocket.close(code=1008, reason="Unauthorized")
+    return False
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +86,8 @@ async def _refresh_price_cache(symbols: list[str] | None = None):
                         price = float(price_val) if not isinstance(price_val, float) else price_val
                     else:
                         continue
+                    if math.isnan(price) or math.isinf(price):
+                        continue
                     prices[sym] = price
                 except Exception:
                     logger.debug("Failed to extract price for symbol in chunk")
@@ -78,6 +103,8 @@ async def _refresh_price_cache(symbols: list[str] | None = None):
 
 @router.websocket("/prices")
 async def ws_prices(websocket: WebSocket, symbols: str = ""):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("prices", websocket)
     tracked = [s.upper().strip() for s in symbols.split(",") if s.strip()] or POPULAR_SYMBOLS
     try:
@@ -93,7 +120,7 @@ async def ws_prices(websocket: WebSocket, symbols: str = ""):
             data = {}
             for sym in tracked:
                 price = prices.get(sym)
-                if price:
+                if price is not None and not math.isnan(price) and not math.isinf(price):
                     prev = _price_history.get(sym)
                     openPrice = prev[0] if prev and len(prev) > 0 else price
                     change = price - openPrice
@@ -126,6 +153,8 @@ async def ws_prices(websocket: WebSocket, symbols: str = ""):
 
 @router.websocket("/portfolio")
 async def ws_portfolio(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("portfolio", websocket)
     try:
         while True:
@@ -151,6 +180,8 @@ async def ws_portfolio(websocket: WebSocket):
 
 @router.websocket("/orders")
 async def ws_orders(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("orders", websocket)
     try:
         while True:
@@ -176,43 +207,40 @@ async def ws_orders(websocket: WebSocket):
 
 @router.websocket("/orderbook/{symbol}")
 async def ws_orderbook(websocket: WebSocket, symbol: str):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect(f"orderbook:{symbol}", websocket)
     try:
         while True:
             try:
-                msg = await asyncio.wait_for(websocket.receive_text(), timeout=0.5)
-                if msg == '{"type":"pong"}': mc.last_pong = time.time(); continue
+                msg = await asyncio.wait_for(websocket.receive_text(), timeout=2.0)
+                if msg == '{"type":"pong"}':
+                    mc.last_pong = time.time()
+                    continue
             except asyncio.TimeoutError:
                 pass
-            if DEV_MODE:
-                await _refresh_price_cache()
-                async with _price_cache_lock:
-                    base_price = _price_cache.get(symbol.upper(), 100)
-                spread = round(base_price * 0.0005, 2) or 0.01
-                bids = []
-                asks = []
-                bid_total = 0
-                ask_total = 0
-                level_size = max(200, int(base_price * 0.8))
-                for i in range(12):
-                    decay = 1.0 - (i * 0.06)
-                    bid_size = level_size * max(0.2, decay)
-                    ask_size = level_size * max(0.2, decay)
-                    bid_total += bid_size
-                    ask_total += ask_size
-                    bids.append([round(base_price - (i + 1) * spread, 2), round(bid_size, 1)])
-                    asks.append([round(base_price + (i + 1) * spread, 2), round(ask_size, 1)])
-                await websocket.send_json({
-                    "type": "orderbook",
-                    "data": {"symbol": symbol, "bids": bids, "asks": asks, "basePrice": base_price, "_source": "simulated"},
-                    "timestamp": time.time()
-                })
-            else:
-                await websocket.send_json({
-                    "type": "orderbook",
-                    "data": {"symbol": symbol, "bids": [], "asks": [], "basePrice": 0, "_source": "production"},
-                    "timestamp": time.time()
-                })
+            sym = symbol.upper()
+            bids: list[list[float]] = []
+            asks: list[list[float]] = []
+            base_price = 0.0
+            try:
+                info = await asyncio.to_thread(lambda: yf.Ticker(sym).info or {})
+                bid = float(info.get("bid") or 0.0)
+                ask = float(info.get("ask") or 0.0)
+                bid_sz = float(info.get("bidSize") or 100.0)
+                ask_sz = float(info.get("askSize") or 100.0)
+                base_price = float(info.get("regularMarketPrice") or info.get("currentPrice") or 0.0)
+                if bid > 0:
+                    bids.append([round(bid, 4), bid_sz])
+                if ask > 0:
+                    asks.append([round(ask, 4), ask_sz])
+            except Exception:
+                pass
+            await websocket.send_json({
+                "type": "orderbook",
+                "data": {"symbol": sym, "bids": bids, "asks": asks, "basePrice": base_price},
+                "timestamp": time.time(),
+            })
 
     except WebSocketDisconnect:
         pass
@@ -224,37 +252,42 @@ async def ws_orderbook(websocket: WebSocket, symbol: str):
 
 @router.websocket("/trades/{symbol}")
 async def ws_trades(websocket: WebSocket, symbol: str):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect(f"trades:{symbol}", websocket)
     try:
         while True:
             try:
-                msg = await asyncio.wait_for(websocket.receive_text(), timeout=1.5)
-                if msg == '{"type":"pong"}': mc.last_pong = time.time(); continue
+                msg = await asyncio.wait_for(websocket.receive_text(), timeout=3.0)
+                if msg == '{"type":"pong"}':
+                    mc.last_pong = time.time()
+                    continue
             except asyncio.TimeoutError:
                 pass
-            if DEV_MODE:
-                await _refresh_price_cache()
-                async with _price_cache_lock:
-                    base_price = _price_cache.get(symbol.upper(), 100)
-                trade = {
-                    "price": round(base_price, 2),
-                    "size": round(base_price * 0.5, 1),
-                    "time": time.strftime("%H:%M:%S"),
-                    "side": "buy" if time.time() % 2 < 1 else "sell",
-                    "_source": "simulated",
-                }
-                await websocket.send_json({
-                    "type": "trades",
-                    "data": [trade],
-                    "timestamp": time.time()
-                })
-            else:
-                await websocket.send_json({
-                    "type": "trades",
-                    "data": [],
-                    "timestamp": time.time(),
-                    "_source": "production",
-                })
+            sym = symbol.upper()
+            trades_out: list[dict] = []
+            try:
+                df = await asyncio.to_thread(lambda: yf.Ticker(sym).history(period="1d", interval="1m"))
+                if df is not None and not df.empty:
+                    tail = df.tail(5)
+                    for idx, row in tail.iterrows():
+                        o_px = float(row.get("Open", 0))
+                        c_px = float(row.get("Close", 0))
+                        vol = float(row.get("Volume", 0))
+                        if c_px > 0:
+                            trades_out.append({
+                                "price": round(c_px, 4),
+                                "size": vol,
+                                "time": idx.strftime("%H:%M:%S") if hasattr(idx, "strftime") else str(idx),
+                                "side": "buy" if c_px >= o_px else "sell",
+                            })
+            except Exception:
+                pass
+            await websocket.send_json({
+                "type": "trades",
+                "data": trades_out,
+                "timestamp": time.time(),
+            })
 
     except WebSocketDisconnect:
         pass
@@ -266,6 +299,8 @@ async def ws_trades(websocket: WebSocket, symbol: str):
 
 @router.websocket("/signals")
 async def ws_social_signals(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("signals", websocket)
     try:
         while True:
@@ -291,6 +326,8 @@ async def ws_social_signals(websocket: WebSocket):
 
 @router.websocket("/motd")
 async def ws_motd(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("motd", websocket)
     try:
         while True:
@@ -316,17 +353,34 @@ async def ws_motd(websocket: WebSocket):
 
 @router.websocket("/news")
 async def ws_news(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("news", websocket)
     try:
         while True:
             try:
                 msg = await asyncio.wait_for(websocket.receive_text(), timeout=60.0)
-                if msg == '{"type":"pong"}': mc.last_pong = time.time(); continue
+                if msg == '{"type":"pong"}':
+                    mc.last_pong = time.time()
+                    continue
             except asyncio.TimeoutError:
+                pass
+            items: list[dict] = []
+            try:
+                raw_news = await asyncio.to_thread(lambda: yf.Ticker("SPY").news or [])
+                for n in raw_news[:15]:
+                    content = n.get("content") if isinstance(n.get("content"), dict) else n
+                    items.append({
+                        "title": content.get("title") or n.get("title", ""),
+                        "publisher": (content.get("provider") or {}).get("displayName") or n.get("publisher", ""),
+                        "link": (content.get("canonicalUrl") or {}).get("url") or n.get("link", ""),
+                        "published": content.get("pubDate") or n.get("providerPublishTime", ""),
+                    })
+            except Exception:
                 pass
             await manager.broadcast("news", {
                 "type": "news",
-                "data": {"items": []},
+                "data": {"items": items},
                 "timestamp": time.time(),
             })
 
@@ -340,17 +394,28 @@ async def ws_news(websocket: WebSocket):
 
 @router.websocket("/calendar")
 async def ws_calendar(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
     mc = await manager.connect("calendar", websocket)
     try:
         while True:
             try:
                 msg = await asyncio.wait_for(websocket.receive_text(), timeout=60.0)
-                if msg == '{"type":"pong"}': mc.last_pong = time.time(); continue
+                if msg == '{"type":"pong"}':
+                    mc.last_pong = time.time()
+                    continue
             except asyncio.TimeoutError:
+                pass
+            cal_data: dict = {}
+            try:
+                cal = await asyncio.to_thread(lambda: yf.Ticker("AAPL").calendar)
+                if isinstance(cal, dict):
+                    cal_data = {k: (v.isoformat() if hasattr(v, "isoformat") else str(v)) for k, v in cal.items()}
+            except Exception:
                 pass
             await manager.broadcast("calendar", {
                 "type": "calendar",
-                "data": {},
+                "data": cal_data,
                 "timestamp": time.time(),
             })
 
@@ -358,5 +423,36 @@ async def ws_calendar(websocket: WebSocket):
         pass
     except Exception as e:
         logger.warning("ws_calendar error: %s", e)
+    finally:
+        await manager.disconnect(mc)
+
+
+@router.websocket("/collaboration")
+async def ws_collaboration(websocket: WebSocket):
+    if not await _verify_ws_auth(websocket):
+        return
+    mc = await manager.connect("collaboration", websocket)
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            if msg == '{"type":"pong"}':
+                mc.last_pong = time.time()
+                continue
+            if '"type":"ping"' in msg or '"type": "ping"' in msg:
+                await websocket.send_text('{"type":"pong"}')
+                continue
+            try:
+                import json
+                payload = json.loads(msg)
+            except Exception:
+                payload = {"type": "message", "data": msg}
+            await manager.broadcast("collaboration", {
+                **payload,
+                "timestamp": time.time(),
+            })
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.warning("ws_collaboration error: %s", e)
     finally:
         await manager.disconnect(mc)

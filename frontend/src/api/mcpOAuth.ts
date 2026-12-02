@@ -1,22 +1,16 @@
+import { api } from './client'
+
 export async function fetchMCPOAuthClients(): Promise<unknown[]> {
-  const res = await fetch('/api/mcp/oauth/clients')
-  if (!res.ok) throw new Error(await res.text())
-  const data = await res.json()
+  const { data } = await api.get('/mcp/oauth/clients')
   return data.clients ?? []
 }
 
 export async function registerMCPClient(name: string, redirectUris: string[]): Promise<unknown> {
-  const res = await fetch('/api/mcp/oauth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_name: name, redirect_uris: redirectUris }),
-  })
-  if (!res.ok) throw new Error(await res.text())
-  return res.json()
+  const { data } = await api.post('/mcp/oauth/register', { client_name: name, redirect_uris: redirectUris })
+  return data
 }
 
 export async function fetchMCPDiscovery(): Promise<unknown> {
-  const res = await fetch('/.well-known/oauth-authorization-server')
-  if (!res.ok) throw new Error(await res.text())
-  return res.json()
+  const { data } = await api.get('/.well-known/oauth-authorization-server', { baseURL: '' })
+  return data
 }

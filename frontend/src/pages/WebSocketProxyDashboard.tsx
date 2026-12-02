@@ -5,6 +5,7 @@ import Badge from '../components/ui/Badge'
 import Skeleton from '../components/Skeleton'
 import { useToastStore } from '../store/toast'
 import { Play, Square, RefreshCw, Wifi } from 'lucide-react'
+import { api } from '../api/client'
 
 interface ProxyHealth {
   running: boolean
@@ -13,7 +14,7 @@ interface ProxyHealth {
   messages_processed?: number
 }
 
-const API = '/api/openalgo/ws-proxy'
+const API = '/openalgo/ws-proxy'
 
 export default function WebSocketProxyDashboard() {
   const [health, setHealth] = useState<ProxyHealth | null>(null)
@@ -23,8 +24,7 @@ export default function WebSocketProxyDashboard() {
 
   const fetchHealth = async () => {
     try {
-      const res = await fetch(`${API}/health`)
-      const data = await res.json()
+      const { data } = await api.get(`${API}/health`)
       setHealth(data)
     } catch {
       addToast('Failed to fetch proxy health', 'error')
@@ -39,8 +39,7 @@ export default function WebSocketProxyDashboard() {
     setToggling(true)
     try {
       const action = health?.running ? 'stop' : 'start'
-      const res = await fetch(`${API}/${action}`, { method: 'POST' })
-      const data = await res.json()
+      await api.post(`${API}/${action}`)
       addToast(`Proxy ${action}ed`, 'success')
       await fetchHealth()
     } catch (err: any) {

@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { usePaperTradingStore } from '../store/paperTrading'
 import Card from '../components/ui/Card'
 import VirtualList from '../components/VirtualList'
-import { startPaperSimulation, stopPaperSimulation, resetPaperAccount } from '../api/client'
+import { api, startPaperSimulation, stopPaperSimulation, resetPaperAccount } from '../api/client'
 import { useToastStore } from '../store/toast'
 import { useLivePrices } from '../contexts/LivePricesContext'
 import { fmtCurrency } from '../utils/format'
@@ -10,15 +11,23 @@ import { fmtCurrency } from '../utils/format'
 const ROW_HEIGHT = 22
 
 export default function PaperTrading() {
+  const [searchParams] = useSearchParams()
   const { account, trades, addTrade, updateAccount } = usePaperTradingStore()
   const addToast = useToastStore((s) => s.addToast)
   const { getPrice, connected: wsConnected } = useLivePrices()
 
-  const [symbol, setSymbol] = useState('AAPL')
-  const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
+  const [symbol, setSymbol] = useState(() => (searchParams.get('symbol') || 'AAPL').toUpperCase())
+  const [side, setSide] = useState<'BUY' | 'SELL'>(() => (searchParams.get('side') === 'SELL' ? 'SELL' : 'BUY'))
   const [qty, setQty] = useState(100)
   const [price, setPrice] = useState(0)
   const [running, setRunning] = useState(account.isRunning)
+
+  useEffect(() => {
+    const qSym = searchParams.get('symbol')
+    const qSide = searchParams.get('side')
+    if (qSym) setSymbol(qSym.toUpperCase())
+    if (qSide === 'BUY' || qSide === 'SELL') setSide(qSide)
+  }, [searchParams])
 
   useEffect(() => {
     const live = getPrice(symbol.toUpperCase())
@@ -62,8 +71,19 @@ export default function PaperTrading() {
     }
   }
 
-  const handleTrade = () => {
+  const handleTrade = async () => {
     const currentPrice = getPrice(symbol.toUpperCase())?.price ?? price
+    try {
+      await api.post('/paper/order', {
+        symbol: symbol.toUpperCase(),
+        side,
+        quantity: qty,
+        price: currentPrice > 0 ? currentPrice : undefined,
+      })
+    } catch (err: any) {
+      addToast(`Paper order failed: ${err?.response?.data?.detail || err?.message || 'Error'}`, 'error')
+      return
+    }
     const trade = {
       id: `paper_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       symbol: symbol.toUpperCase(),

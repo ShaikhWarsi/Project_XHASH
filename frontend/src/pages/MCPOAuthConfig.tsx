@@ -6,6 +6,7 @@ import Badge from '../components/ui/Badge'
 import Skeleton from '../components/Skeleton'
 import { useToastStore } from '../store/toast'
 import { Key, Plus, Copy, RefreshCw } from 'lucide-react'
+import { fetchMCPOAuthClients, registerMCPClient, fetchMCPDiscovery } from '../api/mcpOAuth'
 
 export default function MCPOAuthConfig() {
   const [clients, setClients] = useState<any[]>([])
@@ -20,12 +21,12 @@ export default function MCPOAuthConfig() {
   const load = async () => {
     setLoading(true)
     try {
-      const [clientsRes, discRes] = await Promise.all([
-        fetch('/api/mcp/oauth/clients'),
-        fetch('/.well-known/oauth-authorization-server'),
+      const [clientsList, disc] = await Promise.all([
+        fetchMCPOAuthClients().catch(() => []),
+        fetchMCPDiscovery().catch(() => null),
       ])
-      if (clientsRes.ok) setClients((await clientsRes.json()).clients ?? [])
-      if (discRes.ok) setDiscovery(await discRes.json())
+      setClients(clientsList)
+      if (disc) setDiscovery(disc)
     } catch {
       addToast('Failed to load OAuth config', 'error')
     } finally {
@@ -38,13 +39,7 @@ export default function MCPOAuthConfig() {
   const handleRegister = async () => {
     try {
       const redirectList = uris.split('\n').map((s) => s.trim()).filter(Boolean)
-      const res = await fetch('/api/mcp/oauth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_name: name, redirect_uris: redirectList }),
-      })
-      if (!res.ok) throw new Error((await res.text()).slice(0, 200))
-      const data = await res.json()
+      const data = await registerMCPClient(name, redirectList)
       setRegResult(data)
       addToast('Client registered', 'success')
       setShowForm(false)

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Card from '../components/ui/Card'
 import Badge from '../components/ui/Badge'
+import { api } from '../api/client'
 
 type TabKey = 'equities' | 'flow' | 'crypto' | 'derivatives' | 'commodities'
 
@@ -55,11 +56,11 @@ function EquitiesTab() {
     setLoading(true); setError('')
     try {
       const [dp, etf, ins, sh, f13] = await Promise.all([
-        fetch(`/api/alt-data/dark-pool?symbol=${symbol}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/alt-data/etf-flow?symbol=${symbol}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/alt-data/insider-transactions?symbol=${symbol}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/alt-data/short-interest?symbol=${symbol}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/alt-data/13f?symbol=${symbol}`).then(r => r.json()).catch(() => null),
+        api.get('/alt-data/dark-pool', { params: { symbol } }).then(r => r.data).catch(() => null),
+        api.get('/alt-data/etf-flow', { params: { symbol } }).then(r => r.data).catch(() => null),
+        api.get('/alt-data/insider-transactions', { params: { symbol } }).then(r => r.data).catch(() => null),
+        api.get('/alt-data/short-interest', { params: { symbol } }).then(r => r.data).catch(() => null),
+        api.get('/alt-data/13f', { params: { symbol } }).then(r => r.data).catch(() => null),
       ])
       setDpData(dp); setEtfData(etf); setInsiderData(ins); setShortData(sh); setF13Data(f13)
     } catch (err: any) { setError(err.message || 'Failed to load equity data') } finally { setLoading(false) }
@@ -139,8 +140,8 @@ function FlowTab() {
   const [tapeData, setTapeData] = useState<any>(null)
 
   useEffect(() => {
-    fetch(`/api/alt-data/order-flow?symbol=${symbol}`).then(r => r.json()).then(setOrderData).catch((e) => console.warn('[MarketIntel] order-flow failed:', e))
-    fetch(`/api/alt-data/live-tape?symbol=${symbol}`).then(r => r.json()).then(setTapeData).catch((e) => console.warn('[MarketIntel] live-tape failed:', e))
+    api.get('/alt-data/order-flow', { params: { symbol } }).then(r => setOrderData(r.data)).catch((e) => console.warn('[MarketIntel] order-flow failed:', e))
+    api.get('/alt-data/live-tape', { params: { symbol } }).then(r => setTapeData(r.data)).catch((e) => console.warn('[MarketIntel] live-tape failed:', e))
   }, [symbol])
 
   const volProfile = orderData?.volumeProfile || []
@@ -193,10 +194,10 @@ function CryptoTab() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/alt-data/crypto-dominance').then(r => r.json()).catch(() => null),
-      fetch('/api/alt-data/funding-rates').then(r => r.json()).catch(() => null),
-      fetch('/api/alt-data/stablecoin-depeg').then(r => r.json()).catch(() => null),
-      fetch('/api/alt-data/liquidation-map').then(r => r.json()).catch(() => null),
+      api.get('/alt-data/crypto-dominance').then(r => r.data).catch(() => null),
+      api.get('/alt-data/funding-rates').then(r => r.data).catch(() => null),
+      api.get('/alt-data/stablecoin-depeg').then(r => r.data).catch(() => null),
+      api.get('/alt-data/liquidation-map').then(r => r.data).catch(() => null),
     ]).then(([d, f, s, l]) => { setDomData(d); setFundingData(f); setStableData(s); setLiqData(l) })
   }, [])
 
@@ -250,7 +251,7 @@ function DerivativesTab() {
   const [greeksData, setGreeksData] = useState<any>(null)
 
   useEffect(() => {
-    fetch(`/api/alt-data/greeks?symbol=${symbol}`).then(r => r.json()).then(setGreeksData).catch((e) => console.warn('[MarketIntel] greeks failed:', e))
+    api.get('/alt-data/greeks', { params: { symbol } }).then(r => setGreeksData(r.data)).catch((e) => console.warn('[MarketIntel] greeks failed:', e))
   }, [symbol])
 
   return (
@@ -300,7 +301,7 @@ function CommoditiesTab() {
   const [data, setData] = useState<any>(null)
 
   useEffect(() => {
-    fetch('/api/alt-data/commodities').then(r => r.json()).then(setData).catch((e) => console.warn('[MarketIntel] commodities failed:', e))
+    api.get('/alt-data/commodities').then(r => setData(r.data)).catch((e) => console.warn('[MarketIntel] commodities failed:', e))
   }, [])
 
   const groups = data?.groups || []

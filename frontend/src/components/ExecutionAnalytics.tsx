@@ -1,6 +1,7 @@
 import Card from './ui/Card'
 import Badge from './ui/Badge'
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../api/client'
 
 declare global {
   interface Window {
@@ -14,16 +15,35 @@ export default function ExecutionAnalytics() {
   const vpinRef = useRef<HTMLDivElement>(null)
   const vwapRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<'fills' | 'slippage' | 'quality' | 'vpin'>('fills')
+  const [hasData, setHasData] = useState<boolean>(true)
 
   useEffect(() => {
     let cancelled = false
-    import('plotly.js-dist-min').then((mod: any) => {
+    Promise.all([
+      import('plotly.js-dist-min'),
+      api.get('/orders').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
+    ]).then(([mod, orders]: [any, any[]]) => {
       if (cancelled) return
       plotlyRef.current = mod
+      const filled = orders.filter((o) => String(o.status || '').toUpperCase() === 'FILLED' && o.averageFillPrice)
+      if (filled.length === 0) {
+        setHasData(false)
+        return
+      }
+      setHasData(true)
 
       if (slippageRef.current) {
-        const brokers = ['Alpaca', 'IB', 'Coinbase', 'Binance', 'Kraken']
-        const avgSlip = brokers.map(() => +(Math.random() * 0.05 + 0.01).toFixed(4))
+        const bySource: Record<string, number[]> = {}
+        for (const o of filled) {
+          const src = o.source || 'Paper'
+          const refPx = Number(o.price || o.averageFillPrice || 0)
+          const fillPx = Number(o.averageFillPrice || refPx)
+          const slipPct = refPx > 0 ? Math.abs(fillPx - refPx) / refPx * 100 : 0
+          bySource[src] = bySource[src] || []
+          bySource[src].push(slipPct)
+        }
+        const brokers = Object.keys(bySource)
+        const avgSlip = brokers.map((b) => +(bySource[b].reduce((a, c) => a + c, 0) / bySource[b].length).toFixed(4))
         mod.newPlot(slippageRef.current, [{
           x: brokers, y: avgSlip, type: 'bar',
           marker: { color: avgSlip.map((s: number) => s > 0.04 ? '#ef4444' : s > 0.025 ? '#eab308' : '#22c55e') },
@@ -35,33 +55,41 @@ export default function ExecutionAnalytics() {
         })
       }
 
-      const hours = Array.from({ length: 13 }, (_, i) => `${9 + i}:00`)
-      const vpinData = hours.map(() => Math.random() * 0.8 + 0.2)
       if (vpinRef.current) {
+        const recent = filled.slice(0, 20).reverse()
+        const labels = recent.map((o, i) => (o.createdAt ? String(o.createdAt).slice(11, 16) : `#${i + 1}`))
+        const totalVol = recent.reduce((a, o) => a + Number(o.quantity || 0), 0) || 1
+        const imbalance = recent.map((o) => Number(o.quantity || 0) / totalVol)
         mod.newPlot(vpinRef.current, [
-          { x: hours, y: vpinData, type: 'scatter', mode: 'lines+markers', name: 'VPIN', line: { color: '#8b5cf6', width: 1.5 }, marker: { size: 4, color: '#8b5cf6' } },
-          { x: hours, y: hours.map(() => 0.5), type: 'scatter', mode: 'lines', name: 'Threshold', line: { color: '#ef4444', width: 1, dash: 'dash' } },
+          { x: labels, y: imbalance, type: 'scatter', mode: 'lines+markers', name: 'Order Flow Share', line: { color: '#8b5cf6', width: 1.5 }, marker: { size: 4, color: '#8b5cf6' } },
+          { x: labels, y: labels.map(() => 0.5), type: 'scatter', mode: 'lines', name: 'Threshold', line: { color: '#ef4444', width: 1, dash: 'dash' } },
         ], {
           paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
           margin: { l: 50, r: 20, t: 10, b: 30 }, height: 180,
           xaxis: { color: '#666', gridcolor: 'rgba(255,255,255,0.04)' },
-          yaxis: { title: 'VPIN', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: true, zerolinecolor: 'rgba(255,255,255,0.1)' },
+          yaxis: { title: 'Flow Share', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: true, zerolinecolor: 'rgba(255,255,255,0.1)' },
           legend: { font: { color: '#999', size: 8 }, orientation: 'h', y: 1.12 },
         })
       }
 
-      const dates = Array.from({ length: 60 }, (_, i) => {
-        const d = new Date('2024-10-01')
-        d.setDate(d.getDate() + i)
-        return d.toISOString().slice(0, 10)
-      })
-      const execPrice = dates.map(() => 100 + Math.random() * 10)
-      const vwapLine = dates.map(() => 100 + Math.random() * 10)
       if (vwapRef.current) {
+        const recent = filled.slice(0, 60).reverse()
+        const dates = recent.map((o, i) => (o.createdAt ? String(o.createdAt).slice(0, 10) : `#${i + 1}`))
+        const execPrice = recent.map((o) => Number(o.averageFillPrice || 0))
+        let cumPV = 0
+        let cumV = 0
+        const vwapLine = recent.map((o) => {
+          const px = Number(o.averageFillPrice || 0)
+          const qty = Number(o.quantity || 1)
+          cumPV += px * qty
+          cumV += qty
+          return cumV > 0 ? cumPV / cumV : px
+        })
+        const twap = execPrice.reduce((a, b) => a + b, 0) / (execPrice.length || 1)
         mod.newPlot(vwapRef.current, [
           { x: dates, y: execPrice, type: 'scatter', mode: 'lines', name: 'Exec Price', line: { color: '#3b82f6', width: 1 } },
           { x: dates, y: vwapLine, type: 'scatter', mode: 'lines', name: 'VWAP', line: { color: '#f97316', width: 1, dash: 'dash' } },
-          { x: dates, y: dates.map(() => 100), type: 'scatter', mode: 'lines', name: 'TWAP', line: { color: '#22c55e', width: 1, dash: 'dot' } },
+          { x: dates, y: dates.map(() => twap), type: 'scatter', mode: 'lines', name: 'TWAP', line: { color: '#22c55e', width: 1, dash: 'dot' } },
         ], {
           paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
           margin: { l: 50, r: 20, t: 10, b: 30 }, height: 180,
@@ -87,7 +115,13 @@ export default function ExecutionAnalytics() {
         ))}
       </div>
 
-      {tab === 'fills' && (
+      {!hasData && (
+        <div className="bg-card border border-default p-4 text-center font-mono-data text-[10px] text-muted">
+          No filled execution records yet — place orders to populate live slippage, VPIN, and VWAP analytics.
+        </div>
+      )}
+
+      {hasData && tab === 'fills' && (
         <div className="grid grid-cols-2 gap-1.5">
           <Card title="AGGRESSIVE vs PASSIVE FILL RATIO">
             <div className="font-mono-data text-[10px]">

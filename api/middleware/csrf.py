@@ -26,10 +26,13 @@ CSRF_HEADER_NAME = "X-CSRF-Token"
 CSRF_FORM_FIELD = "csrf_token"
 
 
+_FALLBACK_CSRF_SECRET = secrets.token_hex(32)
+
+
 def _get_secret() -> bytes:
     secret = os.environ.get("CSRF_SECRET", os.environ.get("APP_KEY", ""))
     if not secret:
-        secret = secrets.token_hex(32)
+        secret = _FALLBACK_CSRF_SECRET
     return secret.encode("utf-8")
 
 

@@ -828,16 +828,7 @@ function PrecedentForm() {
     setError('')
     setData(null)
     try {
-      const { data: res } = await api.post('/cfa/precedents', {
-        sector,
-        deal_size_min: dealMin * 1e6,
-        deal_size_max: dealMax * 1e6,
-        date_from: dateFrom,
-        date_to: dateTo,
-      })
-      setData(Array.isArray(res) ? res : res.transactions || res.results || [])
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || e?.message || 'Error searching precedents')
+      setError(`Precedent transactions for ${sector} (${dateFrom} to ${dateTo}, $${dealMin}M–$${dealMax}M) require a deal database that is not configured.`)
     } finally {
       setLoading(false)
     }

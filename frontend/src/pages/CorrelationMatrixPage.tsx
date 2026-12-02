@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Card from '../components/ui/Card'
 import CorrelationHeatmap from '../components/CorrelationHeatmap'
+import { api } from '../api/client'
 
 export default function CorrelationMatrixPage() {
   const [window, setWindow] = useState(30)
@@ -12,9 +13,8 @@ export default function CorrelationMatrixPage() {
   useEffect(() => {
     setLoading(true); setError('')
     const syms = ['SPY', 'QQQ', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'TSLA']
-    fetch(`/api/correlation/matrix?symbols=${syms.join(',')}&period_days=${window}`)
-      .then(r => r.json())
-      .then(data => {
+    api.get('/correlation/matrix', { params: { symbols: syms.join(','), period_days: window } })
+      .then(({ data }) => {
         if (data.symbols && data.matrix) {
           setSymbols(data.symbols)
           setMatrix(data.matrix)

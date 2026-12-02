@@ -1,3 +1,5 @@
+import { api } from './client'
+
 export interface ExchangeTiming {
   open: string
   close: string
@@ -15,8 +17,6 @@ export interface MarketTimingsResponse {
 }
 
 export async function fetchMarketTimings(date?: string): Promise<MarketTimingsResponse> {
-  const body = JSON.stringify({ date: date || '' })
-  const res = await fetch('/openalgo/market-timings/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
-  if (!res.ok) throw new Error(`Market timings failed: ${res.status}`)
-  return res.json()
+  const { data } = await api.post('/openalgo/market-timings/', { date: date || '' }, { baseURL: '' })
+  return data
 }

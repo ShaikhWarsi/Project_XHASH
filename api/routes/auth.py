@@ -6,11 +6,12 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from persistence import get_session
+from persistence.multi_db import get_auth_db
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -54,7 +55,7 @@ async def login(req: LoginRequest, session: AsyncSession = Depends(get_session))
 
 
 @router.post("/rotate-key")
-async def rotate_api_key(request):
+async def rotate_api_key(request: Request, session: AsyncSession = Depends(get_auth_db)):
     from api.auth.agent_auth import generate_token
     auth_header = request.headers.get("Authorization", "")
     token = auth_header.replace("Bearer ", "") if auth_header.startswith("Bearer ") else ""
@@ -63,8 +64,10 @@ async def rotate_api_key(request):
     if not token:
         raise HTTPException(status_code=401, detail="Missing token")
     try:
+        server_key = getattr(request.app.state, "api_key", None) or os.getenv("TRADING_ENGINE_API_KEY") or os.getenv("API_KEY")
+        user_id = request.headers.get("X-User-Id", "default")
         from api.auth.pepper_auth import verify_api_key
-        if not verify_api_key(token):
+        if not (server_key and token == server_key) and not await verify_api_key(session, user_id, token):
             raise HTTPException(status_code=401, detail="Invalid or expired token")
         full_token, prefix, key_hash = generate_token()
         return TokenResponse(access_token=full_token)
@@ -75,7 +78,7 @@ async def rotate_api_key(request):
 
 
 @router.get("/me")
-async def get_current_user(request):
+async def get_current_user(request: Request, session: AsyncSession = Depends(get_auth_db)):
     auth_header = request.headers.get("Authorization", "")
     token = auth_header.replace("Bearer ", "") if auth_header.startswith("Bearer ") else ""
     if not token:
@@ -83,10 +86,12 @@ async def get_current_user(request):
     if not token:
         raise HTTPException(status_code=401, detail="Missing token")
     try:
+        server_key = getattr(request.app.state, "api_key", None) or os.getenv("TRADING_ENGINE_API_KEY") or os.getenv("API_KEY")
+        user_id = request.headers.get("X-User-Id", "default")
         from api.auth.pepper_auth import verify_api_key
-        if not verify_api_key(token):
+        if not (server_key and token == server_key) and not await verify_api_key(session, user_id, token):
             raise HTTPException(status_code=401, detail="Invalid or expired token")
-        return {"username": "admin", "scopes": ["read", "write"]}
+        return {"username": user_id if user_id != "default" else "admin", "scopes": ["read", "write"]}
     except HTTPException:
         raise
     except Exception:

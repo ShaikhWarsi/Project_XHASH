@@ -9,7 +9,7 @@ import EmptyState from '../components/ui/EmptyState'
 import ExportButton from '../components/ui/ExportButton'
 import ErrorBoundary from '../components/ErrorBoundary'
 import BatchOperations from '../components/BatchOperations'
-import { fetchOrders, fetchPositions, cancelOrder } from '../api/client'
+import { fetchOrders, fetchPositions, cancelOrder, placeOrder } from '../api/client'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { useToastStore } from '../store/toast'
 import { useAudio } from '../contexts/AudioAlertContext'
@@ -90,17 +90,20 @@ export default function Orders() {
   }
 
   const handleClosePosition = async (symbol: string) => {
+    const pos = positions.find((p) => p.symbol === symbol)
+    const qty = pos ? Math.abs(pos.quantity) : 1
+    const closeSide = pos && pos.quantity < 0 ? 'BUY' : 'SELL'
     try {
-      await cancelOrder(symbol)
-      addToast(`Close order submitted for ${symbol}`, 'success')
+      await placeOrder({ symbol, side: closeSide, quantity: qty, orderType: 'MARKET' })
+      addToast(`Close order (${closeSide} ${qty}) submitted for ${symbol}`, 'success')
       loadData()
     } catch (e: any) {
       addToast(`Failed to close ${symbol}: ${e.message}`, 'error')
     }
   }
 
-  const openOrders = orders.filter((o) => ['NEW', 'PARTIALLY_FILLED', 'ACCEPTED'].includes(o.status))
-  const historyOrders = orders.filter((o) => !['NEW', 'PARTIALLY_FILLED', 'ACCEPTED'].includes(o.status))
+  const openOrders = orders.filter((o) => ['NEW', 'SUBMITTED', 'PENDING', 'PARTIALLY_FILLED', 'ACCEPTED'].includes(o.status))
+  const historyOrders = orders.filter((o) => !['NEW', 'SUBMITTED', 'PENDING', 'PARTIALLY_FILLED', 'ACCEPTED'].includes(o.status))
   const baseOrders = activeTab === 'open' ? openOrders : historyOrders
   const activeOrders = filterStatus === 'all' ? baseOrders : baseOrders.filter((o) => o.status === filterStatus)
   const pagedOrders = activeOrders.slice(0, (page + 1) * PAGE_SIZE)

@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { usePortfolioStore } from '../store/portfolio'
-import { fetchQuotes } from '../api/client'
+import { fetchQuotes, api } from '../api/client'
 
 function getMarketSession(): { label: string; color: string } {
   const now = new Date()
@@ -45,7 +45,7 @@ export default function StatusStrip() {
 
   useEffect(() => {
     const start = Date.now()
-    fetch('/api/health').then((r) => r.json()).then(() => {
+    api.get('/health').then(() => {
       setLatency(Date.now() - start)
     }).catch(() => setLatency(null))
   }, [])

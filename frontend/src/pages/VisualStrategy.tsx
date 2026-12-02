@@ -206,16 +206,16 @@ export default function VisualStrategy() {
     setFlowLoading(true)
     setFlowResult(null)
     try {
-      const payload = {
-        nodes: nodes.map((n) => ({
-          id: n.id,
-          type: n.type,
-          label: (n.data as StrategyNodeData).label,
-          params: (n.data as StrategyNodeData).params,
-        })),
-        edges: edges.map((e) => ({ source: e.source, target: e.target })),
-      }
-      const { data } = await api.post('/api/strategy/execute-flow', payload)
+      const symbolNode = nodes.find((n) => (n.data as StrategyNodeData)?.params?.symbol)
+      const symbol = (symbolNode?.data as StrategyNodeData)?.params?.symbol || 'AAPL'
+      const { data } = await api.post(
+        '/workflows/run',
+        {
+          nodes: nodes.map((n) => ({ id: n.id, type: n.type, data: n.data })),
+          edges: edges.map((e) => ({ source: e.source, target: e.target })),
+        },
+        { params: { symbol } },
+      )
       setFlowResult(data)
       addToast('Flow executed successfully', 'success')
     } catch (e: any) {
@@ -231,16 +231,17 @@ export default function VisualStrategy() {
     setBacktestLoading(true)
     setBacktestResult(null)
     try {
-      const payload = {
-        nodes: nodes.map((n) => ({
-          id: n.id,
-          type: n.type,
-          label: (n.data as StrategyNodeData).label,
-          params: (n.data as StrategyNodeData).params,
-        })),
-        edges: edges.map((e) => ({ source: e.source, target: e.target })),
-      }
-      const { data } = await api.post('/api/strategy/backtest-flow', payload)
+      const indicator = nodes.find((n) => n.type === 'indicator')
+      const strategyName = (indicator?.data as StrategyNodeData)?.label?.toLowerCase().includes('rsi')
+        ? 'rsi_mean_reversion'
+        : 'sma_cross'
+      const { data } = await api.post('/backtest/run', {
+        tickers: ['AAPL'],
+        strategy: strategyName,
+        start: '2024-01-01',
+        end: '2024-12-31',
+        capital: 100000,
+      })
       setBacktestResult(data)
       addToast('Backtest completed', 'success')
     } catch (e: any) {
@@ -313,7 +314,15 @@ export default function VisualStrategy() {
               ) : (
                 <div className="space-y-1 text-secondary">
                   <div>Status: <span className="text-primary">{flowResult.status || 'OK'}</span></div>
-                  {flowResult.signal && <div>Signal: <span className="text-primary">{flowResult.signal}</span></div>}
+                  {(flowResult.signal || flowResult.consensus?.action) && (
+                    <div>Signal: <span className="text-primary">{flowResult.signal || flowResult.consensus?.action}</span></div>
+                  )}
+                  {flowResult.consensus?.confidence != null && (
+                    <div>Confidence: <span className="text-primary">{(Number(flowResult.consensus.confidence) * 100).toFixed(1)}%</span></div>
+                  )}
+                  {Array.isArray(flowResult.steps) && (
+                    <div>Steps: <span className="text-primary">{flowResult.steps.length}</span></div>
+                  )}
                   {flowResult.metrics && typeof flowResult.metrics === 'object' && Object.entries(flowResult.metrics).map(([k, v]) => (
                     <div key={k}>{k}: <span className="text-primary">{String(v)}</span></div>
                   ))}
@@ -328,11 +337,20 @@ export default function VisualStrategy() {
                 <div className="text-down">{backtestResult.error}</div>
               ) : (
                 <div className="space-y-1 text-secondary">
-                  <div>Return: <span className={`font-mono ${(backtestResult.return || 0) >= 0 ? 'text-up' : 'text-down'}`}>
-                    {backtestResult.return != null ? (backtestResult.return * 100).toFixed(2) + '%' : '-'}
-                  </span></div>
-                  <div>Sharpe: <span className="text-primary">{backtestResult.sharpe != null ? backtestResult.sharpe.toFixed(3) : '-'}</span></div>
-                  <div>Trades: <span className="text-primary">{backtestResult.trades ?? '-'}</span></div>
+                  {(() => {
+                    const ret = backtestResult.total_return ?? backtestResult.return
+                    const sharpe = backtestResult.sharpe_ratio ?? backtestResult.sharpe
+                    const trades = backtestResult.total_trades ?? backtestResult.trades
+                    return (
+                      <>
+                        <div>Return: <span className={`font-mono ${(ret || 0) >= 0 ? 'text-up' : 'text-down'}`}>
+                          {ret != null ? (Number(ret) * 100).toFixed(2) + '%' : '-'}
+                        </span></div>
+                        <div>Sharpe: <span className="text-primary">{sharpe != null ? Number(sharpe).toFixed(3) : '-'}</span></div>
+                        <div>Trades: <span className="text-primary">{trades ?? '-'}</span></div>
+                      </>
+                    )
+                  })()}
                 </div>
               )}
             </div>

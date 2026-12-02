@@ -68,6 +68,45 @@ async def get_traffic_stats(
     }
 
 
+@router.get("/logs")
+async def get_traffic_logs(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    hours: int = Query(24, ge=1),
+    session: AsyncSession = Depends(get_logs_db),
+):
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    total = await session.scalar(
+        select(func.count(TrafficLog.id)).where(TrafficLog.timestamp >= cutoff)
+    )
+    result = await session.execute(
+        select(TrafficLog)
+        .where(TrafficLog.timestamp >= cutoff)
+        .order_by(TrafficLog.timestamp.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    logs = result.scalars().all()
+    return {
+        "logs": [
+            {
+                "id": log.id,
+                "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+                "method": log.method,
+                "endpoint": log.path,
+                "status_code": log.status_code,
+                "response_ms": round(float(log.duration_ms or 0), 2),
+                "client_ip": log.client_ip,
+                "user_id": log.user_id,
+            }
+            for log in logs
+        ],
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.get("/timeseries")
 async def get_traffic_timeseries(
     hours: int = Query(24),

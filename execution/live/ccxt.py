@@ -52,9 +52,10 @@ class CCXTExecutor(ExecutionProvider):
             else:
                 order_type = "limit"
 
-            params = {}
-            # reduceOnly is for closing trades: SELL closes a long, COVER closes a short
-            if order.side in (OrderSide.SELL, OrderSide.COVER):
+            params: dict = {}
+            if getattr(order, "stop_price", None) is not None:
+                params["stopPrice"] = float(order.stop_price)
+            if getattr(order, "reduce_only", False):
                 params["reduceOnly"] = True
             if order.side == OrderSide.SHORT:
                 params["positionSide"] = "short"
@@ -83,11 +84,16 @@ class CCXTExecutor(ExecutionProvider):
             logger.error("CCXT submit_order failed: %s", e)
             return None
 
-    def cancel_order(self, order_id: str) -> bool:
+    def cancel_order(self, order_id: str, symbol: str | None = None) -> bool:
         if not self._connected or self._exchange is None:
             return False
         try:
-            self._exchange.cancel_order(order_id)
+            if symbol is None:
+                for o in self._exchange.fetch_open_orders():
+                    if o.get("id") == order_id:
+                        symbol = o.get("symbol")
+                        break
+            self._exchange.cancel_order(order_id, symbol=symbol)
             return True
         except Exception as e:
             logger.error("CCXT cancel_order failed: %s", e)

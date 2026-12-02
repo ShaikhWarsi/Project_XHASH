@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { api, fetchOHLCV, fetchTechnicalAnalysis, fetchTAChart, fetchSignals, fetchStructure } from '../api/client'
+import { getChartDefaultSettings } from '../utils/settings'
 interface PriceTick {
   price?: number
   close?: number
@@ -146,7 +147,7 @@ export default function ChartPage() {
     } catch (e) { console.warn('[Chart] BroadcastChannel setup failed:', e) }
   }, [symbol])
 
-  const [interval, setIntervalState] = useState('1d')
+  const [interval, setIntervalState] = useState(() => getChartDefaultSettings().defaultInterval || '1d')
   const [data, setData] = useState<BarData[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

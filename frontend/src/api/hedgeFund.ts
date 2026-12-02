@@ -1,5 +1,5 @@
 import { type Edge } from '@xyflow/react'
-import { api } from './client'
+import { api, streamPost } from './client'
 import type { AppNode } from '../components/hedge-flow/types'
 
 export interface Agent {
@@ -30,13 +30,8 @@ export async function runHedgeFund(request: {
   graph_edges: Edge[]
   signal?: AbortSignal
 }): Promise<ReadableStreamDefaultReader<Uint8Array>> {
-  const res = await fetch('/api/hedge-fund/run', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: request.signal,
-    body: JSON.stringify(request),
-  })
-  if (!res.ok) throw new Error('Failed to run hedge fund')
+  const { signal, ...payload } = request
+  const res = await streamPost('/hedge-fund/run', payload, signal)
   if (!res.body) throw new Error('Response body is null - streaming not supported')
   return res.body.getReader()
 }
@@ -80,13 +75,8 @@ export async function runHedgeFundBacktest(request: {
   graph_edges: Edge[]
   signal?: AbortSignal
 }): Promise<ReadableStreamDefaultReader<Uint8Array>> {
-  const res = await fetch('/api/hedge-fund/backtest', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: request.signal,
-    body: JSON.stringify(request),
-  })
-  if (!res.ok) throw new Error('Failed to run hedge fund backtest')
+  const { signal, ...payload } = request
+  const res = await streamPost('/hedge-fund/backtest', payload, signal)
   if (!res.body) throw new Error('Response body is null - streaming not supported')
   return res.body.getReader()
 }

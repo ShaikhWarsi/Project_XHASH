@@ -25,14 +25,8 @@ function formatPrice(symbol: string, price: number): string {
   return price.toFixed(4)
 }
 
-function SparklineTooltip() {
-  const pts = useMemo(() => {
-    let v = Math.random() * 100
-    return Array.from({ length: 10 }, () => {
-      v += (Math.random() - 0.5) * 10
-      return Math.max(v, 0)
-    })
-  }, [])
+function SparklineTooltip({ data }: { data?: number[] }) {
+  const pts = data && data.length >= 2 ? data : [0, 0]
   const min = Math.min(...pts)
   const max = Math.max(...pts)
   const r = max - min || 1
@@ -85,14 +79,6 @@ export default function MarketTickerBar() {
       localStorage.setItem('watchlist_symbols', next.join(','))
       addToast(`Added ${symbol} to watchlist`, 'success')
     } catch { /* ignore */ }
-  }
-
-  const genSparkline = (): number[] => {
-    let v = Math.random() * 100
-    return Array.from({ length: 10 }, () => {
-      v += (Math.random() - 0.5) * 10
-      return Math.max(v, 0)
-    })
   }
 
   useEffect(() => {
@@ -227,7 +213,7 @@ export default function MarketTickerBar() {
         >
           <div className="text-secondary mb-0.5 font-semibold text-[9px]">{hoverSymbol} News</div>
           <svg width="60" height="20" viewBox="0 0 60 20">
-            <SparklineTooltip />
+            <SparklineTooltip data={hoverSymbol ? priceHistory.current.get(hoverSymbol) : undefined} />
           </svg>
         </div>
       )}

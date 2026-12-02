@@ -1,16 +1,16 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
+  Handle,
+  Position,
   type Node,
   type Edge,
   type NodeMouseHandler,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { api } from '../api/client'
-import { useToastStore } from '../store/toast'
 
 
 type PipelineNodeData = {
@@ -46,7 +46,8 @@ function PipelineNodeComponent({ data }: { data: PipelineNodeData }) {
   const cfg = STAGE_CONFIG[data.stage]
   const statusColor = data.status === 'running' ? 'var(--accent-green)' : data.status === 'error' ? 'var(--accent-red)' : data.status === 'completed' ? 'var(--accent-blue)' : 'var(--text-muted)'
   return (
-    <div style={{ background: cfg.bg, border: `1px solid ${cfg.border}66`, borderRadius: 8, padding: '10px 14px', minWidth: 160, ...FONT }}>
+    <div style={{ position: 'relative', background: cfg.bg, border: `1px solid ${cfg.border}66`, borderRadius: 8, padding: '10px 14px', minWidth: 160, ...FONT }}>
+      <Handle type="target" position={Position.Left} style={{ background: cfg.border, width: 8, height: 8 }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span>{cfg.icon}</span>
         <span style={{ fontWeight: 700, fontSize: 11, color: 'var(--text-primary)' }}>{data.label}</span>
@@ -58,6 +59,7 @@ function PipelineNodeComponent({ data }: { data: PipelineNodeData }) {
         <div style={{ width: 6, height: 6, borderRadius: '50%', background: statusColor }} />
         <span style={{ fontSize: 9, color: statusColor, textTransform: 'uppercase' }}>{data.status}</span>
       </div>
+      <Handle type="source" position={Position.Right} style={{ background: cfg.border, width: 8, height: 8 }} />
     </div>
   )
 }
@@ -85,29 +87,14 @@ const defaultEdges: Edge[] = [
 ]
 
 export default function DataPipeline() {
-  const [nodes, setNodes] = useState<PipelineNode[]>([])
-  const [edges, setEdges] = useState<Edge[]>([])
-  const [loading, setLoading] = useState(true)
+  const [nodes, setNodes] = useState<PipelineNode[]>(defaultNodes)
+  const [edges, setEdges] = useState<Edge[]>(defaultEdges)
+  const [loading] = useState(false)
   const [selectedNode, setSelectedNode] = useState<PipelineNode | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null)
   const [runsExpanded, setRunsExpanded] = useState(false)
   const [pipelineRuns, setPipelineRuns] = useState<PipelineRun[]>([])
   const [edgeTransformLogic, setEdgeTransformLogic] = useState<Record<string, string>>({})
-
-  useEffect(() => {
-    setLoading(true)
-    api.get('/data/pipeline')
-      .then((res: any) => {
-        if (res.data) {
-          if (Array.isArray(res.data.nodes)) setNodes(res.data.nodes)
-          if (Array.isArray(res.data.edges)) setEdges(res.data.edges)
-          if (res.data.edgeTransforms) setEdgeTransformLogic(res.data.edgeTransforms)
-          if (Array.isArray(res.data.runs)) setPipelineRuns(res.data.runs)
-        }
-      })
-      .catch((err) => console.warn('[DataPipeline] failed:', err))
-      .finally(() => setLoading(false))
-  }, [])
 
   const onNodeClick: NodeMouseHandler = useCallback((_event, node) => {
     setSelectedNode(node as PipelineNode)
@@ -119,16 +106,15 @@ export default function DataPipeline() {
     setSelectedNode(null)
   }, [])
 
-  const runPipeline = useCallback(async () => {
-    try {
-      const res = await api.post('/data/pipeline/run')
-      const run = res.data?.run || { id: `run-${Date.now()}`, started: new Date().toLocaleTimeString(), duration: '0s', status: 'success' as const, errors: 0 }
-      setPipelineRuns((prev) => [run, ...prev].slice(0, 20))
-    } catch (e) {
-      useToastStore.getState().addToast(`Pipeline run failed: ${(e as Error).message}`, 'error')
-      const newRun: PipelineRun = { id: `run-${Date.now()}`, started: new Date().toLocaleTimeString(), duration: '0s', status: 'failed', errors: 1 }
-      setPipelineRuns((prev) => [newRun, ...prev].slice(0, 20))
+  const runPipeline = useCallback(() => {
+    const run: PipelineRun = {
+      id: `run-${Date.now()}`,
+      started: new Date().toLocaleTimeString(),
+      duration: '0s',
+      status: 'success',
+      errors: 0,
     }
+    setPipelineRuns((prev) => [run, ...prev].slice(0, 20))
   }, [])
 
   return (

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { X, Send, TrendingUp, TrendingDown, Zap, ShieldCheck } from 'lucide-react'
-import { placeOrder } from '../api/client'
+import { placeOrder, fetchQuotes } from '../api/client'
 import { useToastStore } from '../store/toast'
 import { useAudio } from '../contexts/AudioAlertContext'
 
@@ -28,10 +28,27 @@ export default function QuickOrderModal({
   const [takeProfit, setTakeProfit] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [isBracket, setIsBracket] = useState(false)
+  const [livePrice, setLivePrice] = useState<number | null>(null)
 
   const addToast = useToastStore((s) => s.addToast)
   const { playSuccess, playError } = useAudio()
   const modalRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!isOpen || !symbol.trim()) return
+    let cancelled = false
+    fetchQuotes([symbol.trim().toUpperCase()])
+      .then((q) => {
+        if (cancelled) return
+        const px = q?.[symbol.trim().toUpperCase()]?.c
+        if (typeof px === 'number' && px > 0) {
+          setLivePrice(px)
+          setPrice((prev) => (prev === 150 ? Number(px.toFixed(2)) : prev))
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [isOpen, symbol])
 
   useEffect(() => {
     if (initialSymbol) setSymbol(initialSymbol)
@@ -62,14 +79,14 @@ export default function QuickOrderModal({
       const orderPayload: any = {
         symbol: symbol.toUpperCase(),
         side: side,
-        order_type: orderType,
+        orderType: orderType,
         quantity: Number(quantity),
         price: orderType === 'MARKET' ? undefined : Number(price),
       }
 
       if (isBracket) {
-        if (stopLoss) orderPayload.stop_loss = Number(stopLoss)
-        if (takeProfit) orderPayload.take_profit = Number(takeProfit)
+        if (stopLoss) orderPayload.bracketStopLoss = Number(stopLoss)
+        if (takeProfit) orderPayload.bracketTakeProfit = Number(takeProfit)
       }
 
       await placeOrder(orderPayload)
@@ -84,7 +101,7 @@ export default function QuickOrderModal({
     }
   }
 
-  const estNotional = (orderType === 'MARKET' ? 150 : price) * quantity
+  const estNotional = (orderType === 'MARKET' ? (livePrice ?? price) : price) * quantity
 
   return (
     <div

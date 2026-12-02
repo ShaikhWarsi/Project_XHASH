@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useToastStore } from '../../store/toast'
+import { api } from '../../api/client'
 
 interface RegimeData {
   regime: string
@@ -14,9 +15,8 @@ export function RegimeSwitch() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/market/regime')
-      .then((r) => { if (!r.ok) return null; return r.json() })
-      .then((json) => { if (!cancelled) setData(json) })
+    api.get('/market/regime')
+      .then(({ data: json }) => { if (!cancelled) setData(json) })
       .catch(() => { if (!cancelled) setData(null) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }

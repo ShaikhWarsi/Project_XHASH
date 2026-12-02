@@ -43,7 +43,7 @@ async def panic_button(request: Request):
     except Exception as e:
         result["actions"].append({"action": "cancel_orders", "error": str(e)})
 
-    # 2. Close all positions at market
+    # 2. Close all positions at market (paper + live broker via execution_router)
     closed_positions = 0
     total_pnl = 0.0
     try:
@@ -51,12 +51,16 @@ async def panic_button(request: Request):
             portfolio = await api_state.async_get_portfolio()
             for sym, pos in list(portfolio.positions.items()):
                 if pos.quantity != 0:
-                    price = pos.current_price or 0.0
+                    price = pos.current_price or pos.entry_price or 0.0
                     entry_price = pos.entry_price or 0.0
-                    pnl = (price - entry_price) * abs(pos.quantity)
+                    pnl = (price - entry_price) * pos.quantity
                     total_pnl += pnl
-                    closed_positions += 1
+            from api.services.execution_router import execution_router
+            flat_res = await execution_router.flatten_all(api_state)
+            closed_positions = flat_res.get("closed_positions", 0)
             await api_state.async_set_portfolio(portfolio)
+            if flat_res.get("errors"):
+                result["actions"].append({"action": "live_flatten_errors", "errors": flat_res["errors"]})
         result["actions"].append({"action": "close_positions", "count": closed_positions})
         result["pnl_impact"] = round(total_pnl, 2)
         logger.warning("PANIC: Closed %d positions, P&L impact=%.2f", closed_positions, total_pnl)

@@ -1,3 +1,5 @@
+import { api } from './client'
+
 export interface WorkflowDefinition {
   id: string
   name: string
@@ -24,25 +26,19 @@ export interface WorkflowRun {
 }
 
 export async function fetchWorkflows(): Promise<{ workflows: WorkflowDefinition[] }> {
-  const res = await fetch('/api/workflows/list')
-  if (!res.ok) throw new Error('Failed to fetch workflows')
-  return res.json()
+  const { data } = await api.get('/workflows/list')
+  return data
 }
 
 export async function fetchWorkflow(id: string): Promise<WorkflowDefinition> {
-  const res = await fetch(`/api/workflows/${id}`)
-  if (!res.ok) throw new Error(`Failed to fetch workflow ${id}`)
-  return res.json()
+  const { data } = await api.get(`/workflows/${id}`)
+  return data
 }
 
 export async function runWorkflow(_id: string, params?: Record<string, unknown>): Promise<WorkflowRun> {
   const symbol = (params?.symbol as string) || 'AAPL'
-  const res = await fetch(`/api/workflows/run?symbol=${encodeURIComponent(symbol)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  })
-  if (!res.ok) throw new Error(`Failed to run workflow for ${symbol}`)
-  return res.json()
+  const { data } = await api.post(`/workflows/run?symbol=${encodeURIComponent(symbol)}`)
+  return data
 }
 
 export async function fetchWorkflowRuns(id: string): Promise<{ runs: WorkflowRun[] }> {
@@ -50,13 +46,11 @@ export async function fetchWorkflowRuns(id: string): Promise<{ runs: WorkflowRun
 }
 
 export async function fetchProviders(): Promise<{ providers: { name: string; type: string; enabled: boolean; status: string }[] }> {
-  const res = await fetch('/api/providers')
-  if (!res.ok) throw new Error('Failed to fetch providers')
-  return res.json()
+  const { data } = await api.get('/providers')
+  return data
 }
 
 export async function fetchMcpTools(): Promise<{ tools: { name: string; description: string; parameters: Record<string, unknown> }[] }> {
-  const res = await fetch('/api/mcp/tools')
-  if (!res.ok) throw new Error('Failed to fetch MCP tools')
-  return res.json()
+  const { data } = await api.get('/mcp/tools')
+  return data
 }

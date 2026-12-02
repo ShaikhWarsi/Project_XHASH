@@ -15,9 +15,10 @@ export default function VolSurfacePage() {
     let cancelled = false
     import('plotly.js-dist-min').then((Plotly: any) => {
       if (cancelled || !plotRef.current) return
-      const strikes = data.strikes || Array.from({ length: 20 }, (_, i) => 400 + i * 10)
-      const expiries = data.expiries || [30, 60, 90, 180, 360]
-      const iv = data.iv || strikes.map(() => expiries.map(() => 0.2 + Math.random() * 0.15))
+      const strikes = data.strikes
+      const expiries = data.expiries
+      const iv = data.iv
+      if (!Array.isArray(strikes) || !Array.isArray(expiries) || !Array.isArray(iv) || iv.length === 0) return
       Plotly.default.newPlot(plotRef.current, [{
         z: iv, x: expiries, y: strikes,
         type: 'surface',

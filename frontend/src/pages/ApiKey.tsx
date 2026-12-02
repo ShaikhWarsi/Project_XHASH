@@ -34,7 +34,7 @@ export default function ApiKeyPage() {
     if (!newLabel.trim()) return
     try {
       const result = await generateApiKey(newLabel.trim(), ['trade', 'read'])
-      setNewKeyResult(result.key_preview)
+      setNewKeyResult(result.raw_key || result.key_preview)
       addToast('API key generated', 'success')
       setNewLabel('')
       load()

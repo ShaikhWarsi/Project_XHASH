@@ -20,7 +20,7 @@ export default function BotsPanel() {
     setLoading(true)
     try {
       const res = await fetchBots()
-      setBots(res.bots)
+      setBots(Array.isArray(res?.bots) ? res.bots : [])
     } catch (err: any) {
       addToast(err?.message || 'Failed to load bots', 'error')
     }

@@ -9,6 +9,8 @@ import { EventBusProvider } from './contexts/EventBusContext'
 import { AudioAlertProvider } from './contexts/AudioAlertContext'
 import { InterfaceModeProvider } from './contexts/InterfaceModeContext'
 import { WebSocketProvider } from './contexts/WebSocketProvider'
+import { SymbolLinkProvider } from './contexts/SymbolLinkContext'
+const LinkedWorkspace = lazy(() => import('./pages/LinkedWorkspace'))
 
 function NotFound() {
   return (
@@ -171,6 +173,7 @@ export default function App() {
       <InterfaceModeProvider>
       <WebSocketProvider>
       <LivePricesProvider>
+        <SymbolLinkProvider>
         <EventBusProvider>
             <AudioAlertProvider>
               <ToastContainer />
@@ -294,11 +297,13 @@ export default function App() {
                   <Route path="/openalgo/whatsapp" element={<LazyPage><WhatsAppBotPage /></LazyPage>} />
                   <Route path="/openalgo/strategy-portfolio" element={<LazyPage><StrategyPortfolio /></LazyPage>} />
                   <Route path="/openalgo/strategy-portfolio/view/:id" element={<LazyPage><StrategyPortfolioView /></LazyPage>} />
+                  <Route path="/workspace" element={<LazyPage><LinkedWorkspace /></LazyPage>} />
                   <Route path="*" element={<LazyPage><NotFound /></LazyPage>} />
                 </Route>
               </Routes>
             </AudioAlertProvider>
         </EventBusProvider>
+        </SymbolLinkProvider>
       </LivePricesProvider>
     </WebSocketProvider>
   </InterfaceModeProvider>

@@ -214,10 +214,15 @@ if os.environ.get("WARN_MULTI_WORKER", "1") == "1":
 
 
 @router.get("/orders")
-async def list_orders(user_id: str = Query(default="")):
+async def list_orders(user_id: str = Query(default=""), status: str = Query(default="")):
     session_id = user_id or os.environ.get("ORDER_DEFAULT_SESSION", "default")
     async with _orders_lock:
-        return [o for o in _orders if o.get("user_id") == session_id]
+        items = [o for o in _orders if o.get("user_id") == session_id]
+        if status.lower() == "open":
+            items = [o for o in items if str(o.get("status", "")).upper() in ("SUBMITTED", "ACCEPTED", "PARTIAL", "OPEN", "PENDING")]
+        elif status:
+            items = [o for o in items if str(o.get("status", "")).upper() == status.upper()]
+        return items
 
 
 @router.post("/orders")
@@ -308,14 +313,28 @@ async def create_order(
     # Audit log
     _write_order_audit(session_id, order, "SUBMITTED", source, request)
 
-    # Auto-fill MARKET orders immediately (simulated execution)
-    if order.orderType == OrderType.MARKET:
-        fill_price = order.price or (await _get_market_price(order.symbol))
-        if fill_price:
+    # Route through unified execution_router (paper portfolio or connected live broker)
+    try:
+        from api.services.execution_router import execution_router
+        from api.state import app_state as _app_state
+        fill_price_hint = order.price or (await _get_market_price(order.symbol) if order.orderType == OrderType.MARKET else None)
+        routed = await execution_router.submit_order(
+            _app_state,
+            symbol=order.symbol,
+            side=order.side.value,
+            quantity=order.quantity,
+            order_type=order.orderType.value,
+            price=fill_price_hint,
+            stop_price=order.stopPrice,
+            mode="auto",
+            order_id=order_id,
+        )
+        if routed.get("status") == "FILLED":
+            fill_price = float(routed.get("price") or fill_price_hint or 0.0)
             entry["status"] = "FILLED"
             entry["filledQuantity"] = order.quantity
             entry["remainingQuantity"] = 0
-            entry["averageFillPrice"] = fill_price
+            entry["averageFillPrice"] = fill_price or None
             entry["updatedAt"] = datetime.now(timezone.utc).isoformat()
             async with _orders_lock:
                 await asyncio.to_thread(_save_orders)
@@ -324,6 +343,13 @@ async def create_order(
             except Exception:
                 logger.warning("Failed to record trade for %s", order.symbol)
             _write_order_audit(session_id, order, "FILLED", source, request)
+        elif routed.get("status") == "REJECTED":
+            entry["status"] = "REJECTED"
+            entry["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            async with _orders_lock:
+                await asyncio.to_thread(_save_orders)
+    except Exception as exc:
+        logger.warning("Execution router fallback for %s: %s", order.symbol, exc)
 
     return entry
 

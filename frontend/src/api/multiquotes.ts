@@ -1,3 +1,5 @@
+import { api } from './client'
+
 export interface MultiQuoteEntry {
   symbol: string
   exchange: string
@@ -32,8 +34,10 @@ export interface MultiQuotesResponse {
 }
 
 export async function fetchMultiQuotes(symbols: { symbol: string; exchange?: string }[]): Promise<MultiQuotesResponse> {
-  const body = JSON.stringify({ symbols: symbols.map(s => ({ symbol: s.symbol, exchange: s.exchange || 'NSE' })) })
-  const res = await fetch('/openalgo/multiquotes/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
-  if (!res.ok) throw new Error(`MultiQuotes failed: ${res.status}`)
-  return res.json()
+  const { data } = await api.post(
+    '/openalgo/multiquotes/',
+    { symbols: symbols.map(s => ({ symbol: s.symbol, exchange: s.exchange || 'NSE' })) },
+    { baseURL: '' },
+  )
+  return data
 }

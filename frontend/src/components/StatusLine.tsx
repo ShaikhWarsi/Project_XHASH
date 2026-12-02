@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { usePortfolioStore } from '../store/portfolio'
-import { fetchQuotes } from '../api/client'
+import { fetchQuotes, api } from '../api/client'
 import { AlertTriangle } from 'lucide-react'
 
 function getMarketSession(): { label: string; color: string } {
@@ -27,7 +27,7 @@ export default function StatusLine() {
 
   useEffect(() => {
     const start = Date.now()
-    fetch('/api/health').then((r) => r.json()).then(() => {
+    api.get('/health').then(() => {
       setLatency(Date.now() - start)
       setOffline(false)
     }).catch(() => { setLatency(null); setOffline(true) })

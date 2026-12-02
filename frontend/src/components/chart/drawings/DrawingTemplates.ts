@@ -1,3 +1,4 @@
+import { api } from '../../../api/client'
 import type { DrawingData } from '../DrawingTypes'
 
 const STORAGE_KEY = 'te_drawing_templates'
@@ -78,7 +79,7 @@ export function templateExists(name: string): boolean {
 }
 
 // #88 — API sync
-const API_BASE = '/api/workspace/drawings'
+const API_BASE = '/workspace/drawings'
 
 export async function syncDrawingsToApi(): Promise<boolean> {
   try {
@@ -86,19 +87,14 @@ export async function syncDrawingsToApi(): Promise<boolean> {
     const payload = Object.values(templates).map((t) => ({
       name: t.name, description: t.description, drawings: t.drawings, created_at: t.createdAt,
     }))
-    const res = await fetch(API_BASE, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ templates: payload }),
-    })
-    return res.ok
+    await api.put(API_BASE, { templates: payload })
+    return true
   } catch { return false }
 }
 
 export async function fetchDrawingsFromApi(): Promise<boolean> {
   try {
-    const res = await fetch(API_BASE)
-    if (!res.ok) return false
-    const data = await res.json()
+    const { data } = await api.get(API_BASE)
     const templates = data.templates ?? data ?? []
     const obj: Record<string, DrawingTemplate> = {}
     for (const t of templates) {

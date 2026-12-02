@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import Card from './ui/Card'
 import Badge from './ui/Badge'
-import { api } from '../api/client'
+import { api, fetchOHLCV } from '../api/client'
 import { useToastStore } from '../store/toast'
 
 const FONT_DATA = { fontFamily: "'JetBrains Mono', monospace", fontSize: 11 }
@@ -102,7 +102,16 @@ export default function SignalEngineDashboard() {
     const start = Date.now()
     addToast(`Testing ${engineId} on AAPL...`, 'info')
     try {
-      await api.post('/signal/test', { engine: engineId, symbol: 'AAPL' })
+      if (engineId === 'rl') {
+        const bars = await fetchOHLCV('AAPL', '1d', '6mo')
+        await api.post('/rl-training/train', { symbol: 'AAPL', algo: 'ppo', total_timesteps: 1000, prices: bars })
+      } else if (engineId === 'spectre') {
+        await api.post('/signals/spectre', { symbol: 'AAPL', timeframe: '1d' })
+      } else if (engineId === 'tsfresh') {
+        await api.post('/signals/tsfresh', { symbol: 'AAPL', interval: '1d', period: '6mo' })
+      } else {
+        await api.get('/signals/latest', { params: { symbol: 'AAPL' } })
+      }
       const elapsed = (Date.now() - start) / 1000
       setEngines((prev) => prev.map((e) => e.id === engineId ? { ...e, lastFire: 'Just now', enabled: true } : e))
       addToast(`${engineId} test passed (${elapsed.toFixed(1)}s)`, 'success')
@@ -116,17 +125,18 @@ export default function SignalEngineDashboard() {
     setLoading(true)
     setResult(null)
     try {
-      const endpoints: Record<EngineTab, string> = {
-        spectre: '/signals/spectre',
-        tsfresh: '/signals/tsfresh',
-        rl: '/rl-training/train',
+      let data: ResultValue
+      if (tab === 'rl') {
+        const bars = await fetchOHLCV(symbol, '1d', '6mo')
+        const res = await api.post('/rl-training/train', { symbol, algo: 'ppo', total_timesteps: 5000, prices: bars })
+        data = res.data
+      } else if (tab === 'tsfresh') {
+        const res = await api.post('/signals/tsfresh', { symbol, interval: '1d', period: '6mo' })
+        data = res.data
+      } else {
+        const res = await api.post('/signals/spectre', { symbol, timeframe: '1d' })
+        data = res.data
       }
-      const payloads: Record<EngineTab, any> = {
-        spectre: { symbol, timeframe: '1d' },
-        tsfresh: { symbol, interval: '1d', period: 100 },
-        rl: { symbol, algo: 'ppo', total_timesteps: 5000 },
-      }
-      const { data } = await api.post(endpoints[tab], payloads[tab])
       setResult(data)
       setEngines((prev) => prev.map((e) => e.id === tab ? { ...e, lastFire: 'Just now' } : e))
     } catch (err: any) {

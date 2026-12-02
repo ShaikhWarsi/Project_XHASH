@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from persistence.models_auth import ApiKeys
 from persistence.multi_db import get_auth_db
-from api.auth.pepper_auth import generate_api_key, invalidate_user_cache
+from api.auth.pepper_auth import decrypt_api_key, generate_api_key, invalidate_user_cache
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +23,23 @@ def _extract_token(request: Request) -> str:
     return request.query_params.get("token", "")
 
 
-async def _verify_requester(request: Request):
+async def _verify_requester(request: Request, session: AsyncSession):
+    import os
+    dev_disabled = (
+        os.getenv("DEV_MODE", "").lower() in ("true", "1", "yes")
+        and os.getenv("AUTH_DISABLED", "").lower() in ("true", "1", "yes")
+    )
+    if dev_disabled:
+        return
     token = _extract_token(request)
     if not token:
         raise HTTPException(status_code=401, detail="Missing authentication")
+    server_key = getattr(request.app.state, "api_key", None) or os.getenv("TRADING_ENGINE_API_KEY") or os.getenv("API_KEY")
+    if server_key and token == server_key:
+        return
+    user_id = request.headers.get("X-User-Id", "default")
     from api.auth.pepper_auth import verify_api_key
-    if not verify_api_key(token):
+    if not await verify_api_key(session, user_id, token):
         raise HTTPException(status_code=401, detail="Invalid authentication token")
 
 
@@ -45,13 +56,39 @@ class OrderModeRequest(BaseModel):
     mode: str
 
 
+@router.get("")
+async def list_api_keys(
+    request: Request,
+    session: AsyncSession = Depends(get_auth_db),
+):
+    await _verify_requester(request, session)
+    result = await session.execute(
+        select(ApiKeys).order_by(ApiKeys.created_at.desc())
+    )
+    keys = []
+    for key in result.scalars().all():
+        raw = await decrypt_api_key(session, key.user_id)
+        keys.append({
+            "id": key.user_id,
+            "key_preview": (raw[:8] + "..." + raw[-4:]) if raw else "****",
+            "label": key.user_id,
+            "created_at": key.created_at.isoformat() if key.created_at else None,
+            "expires_at": None,
+            "last_used": None,
+            "is_active": True,
+            "order_mode": key.order_mode or "auto",
+            "permissions": ["trade", "read"],
+        })
+    return {"status": "success", "keys": keys}
+
+
 @router.post("/generate")
 async def generate_api_key_endpoint(
     req: GenerateRequest,
     request: Request,
     session: AsyncSession = Depends(get_auth_db),
 ):
-    await _verify_requester(request)
+    await _verify_requester(request, session)
     raw_key, key_hash, key_encrypted = generate_api_key(req.user_id)
 
     result = await session.execute(
@@ -86,7 +123,7 @@ async def revoke_api_key_endpoint(
     request: Request,
     session: AsyncSession = Depends(get_auth_db),
 ):
-    await _verify_requester(request)
+    await _verify_requester(request, session)
     result = await session.execute(
         select(ApiKeys).where(ApiKeys.user_id == req.user_id)
     )
@@ -108,7 +145,7 @@ async def set_order_mode_endpoint(
     request: Request,
     session: AsyncSession = Depends(get_auth_db),
 ):
-    await _verify_requester(request)
+    await _verify_requester(request, session)
     if req.mode not in ("auto", "semi_auto"):
         raise HTTPException(status_code=400, detail="Mode must be 'auto' or 'semi_auto'")
 

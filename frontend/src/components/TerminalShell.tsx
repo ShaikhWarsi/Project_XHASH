@@ -88,9 +88,9 @@ export default function TerminalShell() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === 'n') { e.preventDefault(); news.toggle() }
-      if (e.ctrlKey && e.key === 'k') { e.preventDefault(); calendar.toggle() }
-      if (e.ctrlKey && e.key === 'j') { e.preventDefault(); chat.toggle() }
+      if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); news.toggle() }
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); calendar.toggle() }
+      if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); chat.toggle() }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
@@ -134,11 +134,12 @@ export default function TerminalShell() {
       <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} />
 
       <div className="flex-1 flex flex-col min-w-0">
-        <StatusLine />
         {showMenu && <MenuBar />}
-        <GoCommandBar />
-        <TabBar />
         <WorkspaceNavBar onOpenQuickOrder={() => setQuickOrderOpen(true)} />
+        <div className="flex items-center border-b border-default bg-card">
+          <div className="flex-1 min-w-0"><GoCommandBar /></div>
+          <div className="hidden lg:block max-w-[45%] overflow-x-auto"><TabBar /></div>
+        </div>
 
         <main className="flex-1 overflow-y-auto bg-primary p-3">
           <div style={{ animation: 'page-fade-in 0.15s ease' }}>

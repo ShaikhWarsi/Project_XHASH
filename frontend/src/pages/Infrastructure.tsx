@@ -40,10 +40,6 @@ function colorForUsage(val: number): string {
   return 'var(--accent-red)'
 }
 
-function randAround(base: number, range: number): number {
-  return Math.round((base + (Math.random() - 0.5) * range) * 10) / 10
-}
-
 export default function Infrastructure() {
   const [tab, setTab] = useState<Tab>('providers')
   const [providers, setProviders] = useState<any[]>([])
@@ -52,26 +48,9 @@ export default function Infrastructure() {
   const [loading, setLoading] = useState(true)
   const [refreshingProviders, setRefreshingProviders] = useState(false)
   const [health, setHealth] = useState<{ cpu: number; memory: number; latency_p50: number; latency_p95: number; latency_p99: number; queueDepth: number } | null>(null)
-  const [schedulerJobs, setSchedulerJobs] = useState<JobItem[]>([
-    { name: 'Market Data Sync', next_run: new Date(Date.now() + 300000).toISOString(), interval: '5m', status: 'Active' },
-    { name: 'Signal Computation', next_run: new Date(Date.now() + 600000).toISOString(), interval: '10m', status: 'Active' },
-    { name: 'Portfolio Rebalance', next_run: new Date(Date.now() + 3600000).toISOString(), interval: '1h', status: 'Active' },
-    { name: 'Risk Check', next_run: new Date(Date.now() + 1800000).toISOString(), interval: '30m', status: 'Active' },
-    { name: 'Order Execution Sweep', next_run: new Date(Date.now() + 120000).toISOString(), interval: '2m', status: 'Active' },
-    { name: 'Performance Snapshot', next_run: new Date(Date.now() + 7200000).toISOString(), interval: '2h', status: 'Paused' },
-    { name: 'Backtest Queue Poll', next_run: new Date(Date.now() + 15000).toISOString(), interval: '15s', status: 'Active' },
-    { name: 'Alert Dispatch', next_run: new Date(Date.now() + 45000).toISOString(), interval: '45s', status: 'Active' },
-    { name: 'Cache Eviction', next_run: new Date(Date.now() + 86400000).toISOString(), interval: '24h', status: 'Paused' },
-    { name: 'Data Provider Health Check', next_run: new Date(Date.now() + 300000).toISOString(), interval: '5m', status: 'Active' },
-  ])
-  const [dbPoolStats, setDbPoolStats] = useState({ active: 4, idle: 6, max_pool_size: 20, waiting_queries: 0 })
-  const [routeCacheStats, setRouteCacheStats] = useState<RouteCacheStats[]>([
-    { route: '/api/backtest', hits: 342, misses: 58, hit_rate: 85.5 },
-    { route: '/api/ohlcv', hits: 1201, misses: 120, hit_rate: 90.9 },
-    { route: '/api/signals', hits: 567, misses: 89, hit_rate: 86.4 },
-    { route: '/api/portfolio', hits: 234, misses: 34, hit_rate: 87.3 },
-    { route: '/api/trades', hits: 89, misses: 12, hit_rate: 88.1 },
-  ])
+  const [schedulerJobs, setSchedulerJobs] = useState<JobItem[]>([])
+  const [dbPoolStats, setDbPoolStats] = useState({ active: 0, idle: 0, max_pool_size: 0, waiting_queries: 0 })
+  const [routeCacheStats, setRouteCacheStats] = useState<RouteCacheStats[]>([])
   const addToast = useToastStore((s) => s.addToast)
 
   useEffect(() => {
@@ -80,9 +59,28 @@ export default function Infrastructure() {
       api.get('/providers/').then(r => setProviders(r.data.providers || [])).catch(() => { addToast('Providers load failed', 'error') }),
       api.get('/mcp/tools').then(r => setMcpTools(r.data.tools || [])).catch(() => { addToast('MCP tools load failed', 'error') }),
       api.get('/backtest-cache/stats').then(r => setCacheStats(r.data)).catch(() => { addToast('Cache stats load failed', 'error') }),
-      api.get('/db/stats').then(r => setDbPoolStats(r.data)).catch(() => { addToast('DB stats load failed', 'error') }),
-      api.get('/cache/stats/routes').then(r => setRouteCacheStats(r.data.routes || r.data || [])).catch(() => { addToast('Route cache stats load failed', 'error') }),
-      api.get('/scheduler/jobs').then(r => setSchedulerJobs(r.data.jobs || r.data || [])).catch(() => { addToast('Scheduler jobs load failed', 'error') }),
+      api.get('/health/system').then(r => {
+        const db = r.data?.database || {}
+        setDbPoolStats({ active: Object.keys(db).length, idle: 0, max_pool_size: 0, waiting_queries: 0 })
+      }).catch(() => { addToast('DB stats load failed', 'error') }),
+      api.get('/request-metrics').then(r => {
+        const routes = Object.entries(r.data?.routes || {}).map(([route, v]: [string, any]) => ({
+          route,
+          hits: v.count ?? 0,
+          misses: 0,
+          hit_rate: 100,
+        }))
+        setRouteCacheStats(routes)
+      }).catch(() => { addToast('Route stats load failed', 'error') }),
+      api.get('/scheduler/status').then(r => {
+        const jobs = Object.entries(r.data || {}).map(([name, s]: [string, any]) => ({
+          name,
+          next_run: s.last_run?.started_at || '',
+          interval: `${s.total_runs ?? 0} runs`,
+          status: (s.recent_success_rate ?? 0) > 0 ? 'Active' : 'Paused',
+        }))
+        setSchedulerJobs(jobs as JobItem[])
+      }).catch(() => { addToast('Scheduler status load failed', 'error') }),
     ]).finally(() => setLoading(false))
   }, [])
 
@@ -101,27 +99,13 @@ export default function Infrastructure() {
   const refreshAllProviders = async () => {
     setRefreshingProviders(true)
     try {
-      await api.post('/providers/refresh')
-      addToast('All providers refreshed', 'success')
       const res = await api.get('/providers/')
       setProviders(res.data.providers || [])
+      addToast('Providers reloaded', 'success')
     } catch (e) {
       addToast(`Failed to refresh providers: ${(e as Error).message}`, 'error')
     }
     setRefreshingProviders(false)
-  }
-
-  const toggleJob = (idx: number) => {
-    setSchedulerJobs((jobs) => jobs.map((j, i) => i === idx ? { ...j, status: j.status === 'Active' ? 'Paused' as const : 'Active' as const } : j))
-  }
-
-  const runJobNow = async (name: string) => {
-    try {
-      await api.post(`/scheduler/jobs/${name}/run`)
-      addToast(`Job "${name}" triggered`, 'success')
-    } catch (e) {
-      addToast(`Failed to run job "${name}": ${(e as Error).message}`, 'error')
-    }
   }
 
   return (
@@ -331,7 +315,6 @@ export default function Infrastructure() {
                     <th className="text-left py-1 px-1.5" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Next Run</th>
                     <th className="text-left py-1 px-1.5" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Interval</th>
                     <th className="text-left py-1 px-1.5" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Status</th>
-                    <th className="text-right py-1 px-1.5" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -347,24 +330,6 @@ export default function Infrastructure() {
                         }}>
                           {job.status}
                         </span>
-                      </td>
-                      <td className="py-1.5 px-1.5 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => toggleJob(i)}
-                            className="text-[9px] px-1.5 py-0.5 rounded-sm cursor-pointer"
-                            style={{ background: 'none', border: '1px solid var(--border-color)', color: job.status === 'Active' ? 'var(--accent-yellow)' : 'var(--accent-green)' }}
-                          >
-                            {job.status === 'Active' ? 'Pause' : 'Resume'}
-                          </button>
-                          <button
-                            onClick={() => runJobNow(job.name)}
-                            className="text-[9px] px-1.5 py-0.5 rounded-sm cursor-pointer"
-                            style={{ background: 'none', border: '1px solid var(--border-color)', color: 'var(--accent-blue)' }}
-                          >
-                            Run Now
-                          </button>
-                        </div>
                       </td>
                     </tr>
                   ))}

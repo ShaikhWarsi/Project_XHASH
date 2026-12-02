@@ -8,7 +8,7 @@ Requires: pip install gunicorn uvicorn
 
 import os
 
-workers = int(os.environ.get("UVICORN_WORKERS", "4"))
+workers = int(os.environ.get("UVICORN_WORKERS", "1"))
 worker_class = "uvicorn.workers.UvicornWorker"
 bind = os.environ.get("UVICORN_BIND", "0.0.0.0:8001")
 graceful_timeout = int(os.environ.get("GRACEFUL_TIMEOUT", "60"))

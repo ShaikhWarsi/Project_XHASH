@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Info, AlertTriangle, AlertOctagon, X } from 'lucide-react'
+import { api } from '../../api/client'
 
 interface MotdMessage {
   id: string
@@ -33,11 +34,8 @@ export default function MotdBanner() {
 
   const fetchMotd = useCallback(async () => {
     try {
-      const res = await fetch('/api/motd')
-      if (res.ok) {
-        const data = await res.json()
-        setMotd(data)
-      }
+      const { data } = await api.get('/motd')
+      setMotd(data)
     } catch (e) { console.warn('[MotD] fetch failed:', e) }
   }, [])
 

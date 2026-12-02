@@ -11,6 +11,7 @@ from starlette.responses import Response
 logger = logging.getLogger(__name__)
 
 _SKIP_PATHS = frozenset({"/docs", "/openapi.json", "/redoc"})
+_EMBEDDABLE_PATHS = frozenset({"/mmc/chart"})
 
 
 def _env_csp_directive(name: str, default_parts: list[str]) -> list[str]:
@@ -62,7 +63,11 @@ class CSPMiddleware(BaseHTTPMiddleware):
         if request.url.path in _SKIP_PATHS:
             return response
         csp_config = get_csp_config()
+        headers = get_security_headers()
+        if request.url.path in _EMBEDDABLE_PATHS:
+            csp_config["frame-ancestors"] = ["'self'"]
+            headers["X-Frame-Options"] = "SAMEORIGIN"
         response.headers["Content-Security-Policy"] = build_csp_header(csp_config)
-        for key, value in get_security_headers().items():
+        for key, value in headers.items():
             response.headers[key] = value
         return response

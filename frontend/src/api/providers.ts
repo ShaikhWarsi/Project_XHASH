@@ -1,3 +1,4 @@
+import { api } from './client'
 import type {
   DataProviderName,
   OHLCV,
@@ -16,23 +17,15 @@ export interface OHLCVParams {
   limit?: number
 }
 
-const API_BASE = '/api/providers/v2'
+const API_BASE = '/providers/v2'
 
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
+  const { data } = await api.request<T>({
+    url: `${API_BASE}${endpoint}`,
+    method: options?.method ?? 'GET',
+    data: options?.body ? JSON.parse(String(options.body)) : undefined,
   })
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Request failed' }))
-    throw new Error(error.detail || `HTTP ${response.status}`)
-  }
-
-  return response.json()
+  return data
 }
 
 export async function listProviders(): Promise<{

@@ -204,6 +204,40 @@ async def trading_comps(
     return comps.calculate_metrics(price, shares_outstanding, earnings, ebitda, revenue, book_value, debt, cash)
 
 
+class CompsTickerRequest(BaseModel):
+    tickers: list[str]
+
+
+@router.post("/comps")
+async def trading_comps_batch(req: CompsTickerRequest):
+    """Fetch live fundamentals via yfinance and compute trading comps multiples for a list of tickers."""
+    import asyncio
+    comps = TradingComps()
+
+    def _fetch_one(ticker: str) -> dict:
+        t = ticker.strip().upper()
+        try:
+            import yfinance as yf
+            info = yf.Ticker(t).info or {}
+            price = float(info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose") or 0)
+            shares = float(info.get("sharesOutstanding") or 0)
+            earnings = float(info.get("netIncomeToCommon") or 0)
+            ebitda = float(info.get("ebitda") or 0)
+            revenue = float(info.get("totalRevenue") or 0)
+            bv = float((info.get("bookValue") or 0) * shares) if shares else 0.0
+            debt = float(info.get("totalDebt") or 0)
+            cash = float(info.get("totalCash") or 0)
+            if price > 0 and shares > 0:
+                metrics = comps.calculate_metrics(price, shares, earnings, ebitda, revenue, bv, debt, cash)
+                return {"ticker": t, "name": info.get("shortName", t), "price": price, **metrics}
+        except Exception as exc:
+            return {"ticker": t, "error": str(exc)}
+        return {"ticker": t, "error": "Insufficient fundamental data"}
+
+    results = await asyncio.gather(*(asyncio.to_thread(_fetch_one, tk) for tk in req.tickers[:20]))
+    return {"comps": list(results)}
+
+
 @router.post("/startup/berkus")
 async def startup_berkus(
     idea_quality: float = Query(0),

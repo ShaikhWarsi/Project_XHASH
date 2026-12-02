@@ -24,7 +24,7 @@ interface WebSocketContextType {
   getConnected: (endpoint: string) => boolean
 }
 
-const WebSocketContext = createContext<WebSocketContextType | null>(null)
+export const WebSocketContext = createContext<WebSocketContextType | null>(null)
 
 const connections = new Map<string, ManagedConnection>()
 
@@ -85,7 +85,10 @@ function createConnection(endpoint: string) {
   ws.onmessage = (event) => {
     conn.lastActivity = Date.now()
     try {
-      const data = JSON.parse(event.data)
+      const raw = typeof event.data === 'string'
+        ? event.data.replace(/([:\[,]\s*)-?(?:NaN|Infinity)\b/g, '$1null')
+        : event.data
+      const data = typeof raw === 'string' ? JSON.parse(raw) : raw
       if (data.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return }
       if (data.type === 'pong') return
       conn.subscribers.forEach((handler) => {

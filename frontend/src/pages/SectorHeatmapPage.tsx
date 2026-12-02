@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Card from '../components/ui/Card'
 import SectorAllocationChart from '../components/SectorAllocationChart'
+import { api } from '../api/client'
 
 interface SectorData {
   name: string
@@ -15,9 +16,8 @@ export default function SectorHeatmapPage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch('/api/calendar/sectors')
-      .then(r => r.json())
-      .then(data => { setSectors(Array.isArray(data) ? data : []); setLoading(false) })
+    api.get('/calendar/sectors')
+      .then(({ data }) => { setSectors(Array.isArray(data) ? data : []); setLoading(false) })
       .catch((err) => { setError(err.message || 'Failed to load sectors'); setLoading(false) })
   }, [])
 

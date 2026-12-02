@@ -30,7 +30,12 @@ class SmartOrderRequest(BaseModel):
 
 @router.post("/")
 async def place_smart_order(req: SmartOrderRequest):
-    current_position = 0
+    from api.services.execution_router import execution_router
+    from api.state import app_state
+
+    portfolio = await app_state.async_get_portfolio()
+    pos = portfolio.positions.get(req.symbol.upper()) if portfolio else None
+    current_position = int(pos.quantity) if pos else 0
 
     delta = await calculate_delta_quantity(current_position, req.quantity, req.action)
 
@@ -42,20 +47,33 @@ async def place_smart_order(req: SmartOrderRequest):
                 "symbol": req.symbol,
                 "action": req.action,
                 "quantity": 0,
+                "current_position": current_position,
                 "effective_qty": delta["effective_qty"],
             },
         }
 
+    routed = await execution_router.submit_order(
+        app_state,
+        symbol=req.symbol,
+        side=delta["action"],
+        quantity=float(delta["delta_qty"]),
+        order_type=req.pricetype,
+        price=req.price,
+        stop_price=req.trigger_price,
+        mode="auto",
+    )
+
     return {
-        "status": "success",
-        "message": "Smart order calculated",
+        "status": "success" if routed.get("status") != "REJECTED" else "error",
+        "message": "Smart order executed",
         "data": {
             "symbol": req.symbol,
             "action": delta["action"],
             "quantity": delta["delta_qty"],
+            "current_position": current_position,
             "effective_qty": delta["effective_qty"],
             "original_action": req.action,
             "original_quantity": req.quantity,
-            "needs_position_fetch": True,
+            "order": routed,
         },
     }

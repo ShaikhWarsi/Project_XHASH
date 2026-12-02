@@ -3,24 +3,48 @@ import { useNavigate } from 'react-router-dom'
 import { executeCommand, getSuggestions, getCommandList } from '../commands/registry'
 
 const COMMANDS: Record<string, { path: string; desc: string }> = {
-  'HELP': { path: '/help', desc: 'Help & Documentation' },
+  'HELP': { path: '/settings', desc: 'Settings & Help' },
   'CHART': { path: '/markets/chart', desc: 'Chart View' },
+  'GP': { path: '/markets/chart', desc: 'Graph Price (Chart)' },
+  'FA': { path: '/research/cfa', desc: 'Financial Analysis' },
+  'OVDV': { path: '/markets/vol-surface', desc: 'Volatility Surface' },
+  'OMON': { path: '/markets/options', desc: 'Options Monitor' },
+  'ECO': { path: '/markets/calendar', desc: 'Economic Calendar' },
   'NEWS': { path: '/research/geo', desc: 'News Feed' },
-  'BUY': { path: '/trading/paper-trading?side=buy', desc: 'Place Buy Order' },
-  'SELL': { path: '/trading/paper-trading?side=sell', desc: 'Place Sell Order' },
+  'BUY': { path: '/trading/paper-trading?side=BUY', desc: 'Place Buy Order' },
+  'SELL': { path: '/trading/paper-trading?side=SELL', desc: 'Place Sell Order' },
   'ORDERS': { path: '/trading/orders', desc: 'View Orders' },
+  'EXEC': { path: '/trading/orders', desc: 'Order Execution' },
   'PORTFOLIO': { path: '/trading/portfolio', desc: 'View Portfolio' },
+  'PORT': { path: '/trading/portfolio', desc: 'Portfolio & Risk' },
+  'RISK': { path: '/risk', desc: 'Risk Dashboard' },
   'WATCHLIST': { path: '/markets/watchlist', desc: 'Watchlist' },
   'SIGNALS': { path: '/markets/signals', desc: 'Signals Dashboard' },
   'BACKTEST': { path: '/strategy/backtest', desc: 'Backtest' },
   'OPTIMIZE': { path: '/strategy/optimizer', desc: 'Strategy Optimizer' },
-  'AGENTS': { path: '/ai/council', desc: 'Agent Council' },
+  'AGENTS': { path: '/ai/persona-council', desc: 'Agent Council' },
+  'WORKSPACE': { path: '/workspace', desc: 'Linked Multi-Pane Workspace' },
   'SETTINGS': { path: '/settings', desc: 'Settings' },
 }
 
+const ASSET_CLASS_SUFFIXES: Record<string, (sym: string) => string> = {
+  EQUITY: (s) => s,
+  US: (s) => s,
+  CRYPTO: (s) => (s.includes('-') ? s : `${s.replace(/USD$/, '')}-USD`),
+  CURNCY: (s) => (s.endsWith('=X') ? s : `${s}=X`),
+  CMDTY: (s) => (s.endsWith('=F') ? s : `${s}=F`),
+}
+
 function guessSymbol(input: string): string | null {
-  const upper = input.toUpperCase().trim()
-  if (/^[A-Z]{1,5}$/.test(upper) || /^[A-Z]{1,5}-USD$/.test(upper)) return upper
+  const upper = input.toUpperCase().replace(/[<>]/g, '').trim()
+  const parts = upper.split(/\s+/)
+  if (parts.length >= 2) {
+    const last = parts[parts.length - 1]
+    if (ASSET_CLASS_SUFFIXES[last]) {
+      return ASSET_CLASS_SUFFIXES[last](parts[0])
+    }
+  }
+  if (/^[A-Z]{1,6}(-[A-Z]{2,4}|=[FX])?$/.test(upper)) return upper
   return null
 }
 
@@ -61,9 +85,36 @@ export default function GoCommandBar() {
       inputRef.current?.blur()
       return
     }
+
+    // Quick-order syntax: BUY 100 AAPL [@ 185] or SELL 50 NVDA
+    const orderMatch = upper.match(/^(BUY|SELL)\s+(\d+(?:\.\d+)?)\s+([A-Z0-9.-]+)(?:\s*@\s*(\d+(?:\.\d+)?))?$/)
+    if (orderMatch) {
+      const [, side, qty, sym, px] = orderMatch
+      const q = new URLSearchParams({ symbol: sym, side, qty })
+      if (px) q.set('price', px)
+      navigate(`/trading/paper-trading?${q.toString()}`)
+      setValue('')
+      inputRef.current?.blur()
+      return
+    }
+
+    // Symbol + Mnemonic: e.g. "AAPL GP", "NVDA FA", "SPY OMON"
+    const tokens = upper.replace(/[<>]/g, '').split(/\s+/)
+    if (tokens.length >= 2) {
+      const fn = COMMANDS[tokens[tokens.length - 1]]
+      const sym = guessSymbol(tokens.slice(0, -1).join(' '))
+      if (fn && sym) {
+        const sep = fn.path.includes('?') ? '&' : '?'
+        navigate(`${fn.path}${sep}symbol=${encodeURIComponent(sym)}`)
+        setValue('')
+        inputRef.current?.blur()
+        return
+      }
+    }
+
     const symbol = guessSymbol(trimmed)
     if (symbol) {
-      navigate(`/markets/chart?symbol=${symbol}`)
+      navigate(`/markets/chart?symbol=${encodeURIComponent(symbol)}`)
       setValue('')
       inputRef.current?.blur()
       return

@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useToastStore } from '../../store/toast'
+import { api } from '../../api/client'
 
 interface TickerItem {
   symbol: string
@@ -53,9 +54,7 @@ export default function MarketTickerBarEnhanced() {
     const load = async () => {
       try {
         const symbols = SYMBOLS.map(s => s.symbol)
-        const res = await fetch(`/api/market/quotes?symbols=${symbols.join(',')}`)
-        if (!res.ok) throw new Error('Failed')
-        const data = await res.json()
+        const { data } = await api.get('/market/quotes', { params: { symbols: symbols.join(',') } })
         const updated: (TickerItem & { label: string | null })[] = []
         let anySuccess = false
         for (const s of SYMBOLS) {

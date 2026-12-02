@@ -28,7 +28,7 @@ export const useAlertStore = create<AlertState>()(
         set((s) => ({
           alerts: [{ ...alert, id, timestamp: new Date().toISOString(), read: false }, ...s.alerts].slice(0, 100),
         }))
-        eventBus.emit(EVENTS.REFRESH_REQUESTED, { id, ...alert })
+        eventBus.emit(EVENTS.ALERT_TRIGGERED, { id, ...alert })
       },
       markRead: (id) => set((s) => ({
         alerts: s.alerts.map((a) => a.id === id ? { ...a, read: true } : a),

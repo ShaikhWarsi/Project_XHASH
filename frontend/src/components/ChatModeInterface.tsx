@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { Send, Terminal, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useInterfaceMode } from '../contexts/InterfaceModeContext'
+import { streamPost } from '../api/client'
 
 interface Message {
   role: 'user' | 'assistant'
@@ -61,12 +62,8 @@ export default function ChatModeInterface() {
 
     abortRef.current = new AbortController()
     try {
-      const resp = await fetch('/api/llm/chat/stream', {
-        method: 'POST',
-        body: JSON.stringify({ message: userMsg.content, history: messages.map((m) => ({ role: m.role, content: m.content })) }),
-        headers: { 'Content-Type': 'application/json' },
-        signal: abortRef.current.signal,
-      })
+      const prompt = [...messages, userMsg].map((m) => `${m.role}: ${m.content}`).join('\n')
+      const resp = await streamPost('/llm/stream', { model: 'gpt-4o-mini', prompt }, abortRef.current.signal)
       if (!resp.body) throw new Error('No response body')
       const reader = resp.body.getReader()
       const decoder = new TextDecoder()
@@ -74,11 +71,23 @@ export default function ChatModeInterface() {
       const assistantMsg: Message = { role: 'assistant', content: '', timestamp: new Date() }
       setMessages((prev) => [...prev, assistantMsg])
 
+      let buffer = ''
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        const chunk = decoder.decode(value, { stream: true })
-        replyContent += chunk
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const event = JSON.parse(line.slice(6))
+            if (event.token) replyContent += event.token
+            if (event.error) replyContent += `Error: ${event.error}`
+          } catch {
+            // ignore malformed SSE frames
+          }
+        }
         setMessages((prev) => {
           const next = [...prev]
           next[next.length - 1] = { ...next[next.length - 1], content: replyContent }

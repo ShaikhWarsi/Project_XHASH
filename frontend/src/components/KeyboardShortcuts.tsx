@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInterfaceMode } from '../contexts/InterfaceModeContext'
+import { getHotkeySettings } from '../utils/settings'
 
 const MOD = navigator.platform.startsWith('Mac') ? '⌘' : '^'
 
@@ -17,7 +18,7 @@ const NAV_SHORTCUTS = [
   { keys: 'g b', label: 'Backtest', action: '/strategy/backtest' },
   { keys: 'g l', label: 'Strategy Lab', action: '/strategy/lab' },
   { keys: 'g a', label: 'AI Agents', action: '/ai/agents' },
-  { keys: 'g h', label: 'Hedge Fund', action: '/ai/hedge-fund' },
+  { keys: 'g h', label: 'Hedge Fund', action: '/ai/agents' },
   { keys: 'g m', label: 'Hedge Flow', action: '/ai/hedge-flow' },
   { keys: 'g n', label: 'Factor Analysis', action: '/research/factor-analysis' },
   { keys: 'g q', label: 'SQL Research', action: '/research/sql' },
@@ -77,7 +78,18 @@ export default function KeyboardShortcutListener() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      let node = e.target as HTMLElement | null
+      if (!getHotkeySettings().enabled) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      let node = target
       while (node) {
         if (node.hasAttribute?.('data-no-hotkeys') || node.closest?.('[data-no-hotkeys]')) return
         node = node.parentElement

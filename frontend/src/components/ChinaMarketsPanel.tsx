@@ -15,30 +15,11 @@ interface StockConnectFlow {
   topStocks: { symbol: string; name: string; flow: number }[]
 }
 
-const MOCK_NORTH_FLOW: StockConnectFlow = {
-  totalBuy: 45.2e9,
-  totalSell: 38.7e9,
-  netFlow: 6.5e9,
-  topStocks: [
-    { symbol: '600519.SH', name: 'Kweichow Moutai', flow: 1.2e9 },
-    { symbol: '300750.SZ', name: 'CATL', flow: 0.9e9 },
-    { symbol: '601318.SH', name: 'Ping An', flow: 0.7e9 },
-    { symbol: '000858.SZ', name: 'Wuliangye', flow: 0.5e9 },
-    { symbol: '002415.SZ', name: 'Hikvision', flow: 0.4e9 },
-  ],
-}
-
-const MOCK_SOUTH_FLOW: StockConnectFlow = {
-  totalBuy: 32.1e9,
-  totalSell: 29.8e9,
-  netFlow: 2.3e9,
-  topStocks: [
-    { symbol: '0700.HK', name: 'Tencent', flow: 1.5e9 },
-    { symbol: '9988.HK', name: 'Alibaba', flow: 1.1e9 },
-    { symbol: '3690.HK', name: 'Meituan', flow: 0.8e9 },
-    { symbol: '1810.HK', name: 'Xiaomi', flow: 0.4e9 },
-    { symbol: '9618.HK', name: 'JD.com', flow: 0.3e9 },
-  ],
+const EMPTY_FLOW: StockConnectFlow = {
+  totalBuy: 0,
+  totalSell: 0,
+  netFlow: 0,
+  topStocks: [],
 }
 
 function formatCNY(value: number): string {
@@ -63,13 +44,14 @@ export default function ChinaMarketsPanel() {
     ]).finally(() => setLoading(false))
   }, [])
 
-  const mockPrice = 152.30
-  const mockPrevClose = 148.50
+  const selectedStock = stocks.find((s) => s.symbol === ashareTicker) || stocks[0]
+  const mockPrice = selectedStock?.price ?? 0
+  const mockPrevClose = selectedStock ? selectedStock.price / (1 + (selectedStock.change || 0) / 100) : 0
   const limitUp = mockPrevClose * 1.10
   const limitDown = mockPrevClose * 0.90
   const lotCost = mockPrice * 100
 
-  const flowData = connectDirection === 'north' ? MOCK_NORTH_FLOW : MOCK_SOUTH_FLOW
+  const flowData = EMPTY_FLOW
 
   if (loading) {
     return (

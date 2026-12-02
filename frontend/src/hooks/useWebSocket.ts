@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { WebSocketContext } from '../contexts/WebSocketProvider'
 
 interface UseWebSocketOptions<T = unknown> {
   onMessage?: (data: T) => void
@@ -12,6 +13,7 @@ const DEFAULT_THROTTLE_MS = 100
 
 export function useWebSocket<T = unknown>(url: string, options: UseWebSocketOptions<T> = {}) {
   const { onMessage, onError, maxRetries = 10, retryDelay = 1000, throttleMs = DEFAULT_THROTTLE_MS } = options
+  const wsCtx = useContext(WebSocketContext)
   const [connected, setConnected] = useState(false)
   const [lastData, setLastData] = useState<T | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
@@ -51,6 +53,7 @@ export function useWebSocket<T = unknown>(url: string, options: UseWebSocketOpti
   }, [])
 
   const connect = useCallback(() => {
+    if (wsCtx) return
     const currentUrl = urlRef.current
     if (!mountedRef.current) return
     if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
@@ -76,7 +79,10 @@ export function useWebSocket<T = unknown>(url: string, options: UseWebSocketOpti
     ws.onmessage = (event) => {
       if (!mountedRef.current) return
       try {
-        const data = JSON.parse(event.data)
+        const raw = typeof event.data === 'string'
+          ? event.data.replace(/([:\[,]\s*)-?(?:NaN|Infinity)\b/g, '$1null')
+          : event.data
+        const data = typeof raw === 'string' ? JSON.parse(raw) : raw
         lastDataRef.current = data
         onMessageRef.current?.(data)
         if (throttleMs > 0) {
@@ -109,6 +115,30 @@ export function useWebSocket<T = unknown>(url: string, options: UseWebSocketOpti
 
   useEffect(() => {
     if (!url) return
+    if (wsCtx) {
+      setConnected(wsCtx.getConnected(url))
+      const statusTimer = setInterval(() => {
+        if (mountedRef.current) setConnected(wsCtx.getConnected(url))
+      }, 1000)
+      const unsubscribe = wsCtx.subscribe(url, (data: T) => {
+        if (!mountedRef.current) return
+        setConnected(true)
+        lastDataRef.current = data
+        onMessageRef.current?.(data)
+        if (throttleMs > 0) {
+          if (!throttleTimerRef.current) {
+            throttleTimerRef.current = setTimeout(flushData, throttleMs)
+          }
+        } else {
+          setLastData(data)
+        }
+      })
+      return () => {
+        clearInterval(statusTimer)
+        unsubscribe()
+        if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
+      }
+    }
     connect()
     return () => {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
@@ -117,13 +147,17 @@ export function useWebSocket<T = unknown>(url: string, options: UseWebSocketOpti
         wsRef.current.close()
       }
     }
-  }, [connect, url])
+  }, [connect, url, wsCtx, throttleMs, flushData])
 
   const send = useCallback((data: T | string) => {
+    if (wsCtx) {
+      wsCtx.send(urlRef.current, data)
+      return
+    }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(typeof data === 'string' ? data : JSON.stringify(data))
     }
-  }, [])
+  }, [wsCtx])
 
   const close = useCallback(() => {
     if (retryTimerRef.current) clearTimeout(retryTimerRef.current)

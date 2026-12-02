@@ -28,8 +28,17 @@ export const useAgentStore = create<AgentState>()(
       load: async () => {
         set({ loading: true, error: null })
         try {
-          const { data } = await api.get('/agents')
-          set({ agents: data.agents || [], loading: false })
+          const { data } = await api.get('/hedge-fund/agents')
+          set({
+            agents: (data.agents || []).map((a: any) => ({
+              id: a.key,
+              name: a.display_name || a.key,
+              type: 'hedge-fund',
+              status: 'idle',
+              config: { description: a.description || '' },
+            })),
+            loading: false,
+          })
         } catch (err: any) {
           set({ error: err?.response?.data?.detail || err.message || 'Failed to load agents', loading: false })
         }

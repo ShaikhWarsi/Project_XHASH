@@ -56,16 +56,37 @@ async def _refresh_data():
                         _price_cache[sym] = (price, now)
                     except Exception as e:
                         logger.warning("Failed to refresh price for %s: %s", sym, e)
+        updated = False
         for sym, pos in p.positions.items():
             cached = _price_cache.get(sym)
-            if cached:
-                pos.current_price = cached[0]
-                pos.market_value = pos.quantity * cached[0]
-                pos.unrealized_pnl = (cached[0] - pos.entry_price) * pos.quantity
+            if cached and cached[0] > 0:
+                if hasattr(pos, "update_price"):
+                    pos.update_price(cached[0])
+                else:
+                    pos.current_price = cached[0]
+                    pos.unrealized_pnl = (cached[0] - getattr(pos, "entry_price", cached[0])) * getattr(pos, "quantity", 0)
+                updated = True
+        if updated:
+            p.total_value = float(p.cash) + sum(
+                float(pos.quantity) * float(pos.current_price or pos.entry_price or 0.0)
+                for pos in p.positions.values()
+            )
+            await app_state.async_set_portfolio(p)
     except ImportError:
         logger.warning("yfinance not available — portfolio price refresh disabled")
     except Exception as e:
         logger.warning("Portfolio refresh failed: %s", e)
+
+
+def _scrub_nan(obj):
+    import math
+    if isinstance(obj, float):
+        return 0.0 if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {k: _scrub_nan(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub_nan(v) for v in obj]
+    return obj
 
 
 async def event_generator(request: Request):
@@ -79,7 +100,7 @@ async def event_generator(request: Request):
 
             if ticks % heartbeat_interval == 0:
                 await _refresh_data()
-                data = await app_state.async_snapshot()
+                data = _scrub_nan(await app_state.async_snapshot())
                 yield f"data: {json.dumps(data, default=str)}\n\n"
             else:
                 yield ": heartbeat\n\n"

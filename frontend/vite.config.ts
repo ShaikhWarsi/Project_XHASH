@@ -23,6 +23,14 @@ export default defineConfig({
         target: 'ws://localhost:8000',
         ws: true,
       },
+      '/openalgo': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
+      '/.well-known': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
     },
   },
   build: {

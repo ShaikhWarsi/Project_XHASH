@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { api } from '../api/client'
 
 interface CalendarEvent {
   id: string
@@ -41,9 +42,8 @@ export default function EventCalendarPage() {
 
   useEffect(() => {
     setLoading(true)
-    fetch('/api/calendar/economic')
-      .then(r => r.json())
-      .then(data => {
+    api.get('/calendar/economic')
+      .then(({ data }) => {
         if (Array.isArray(data)) setEvents(data)
         else if (data.events) setEvents(data.events)
         else setEvents(MOCK_EVENTS)

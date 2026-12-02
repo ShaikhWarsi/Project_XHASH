@@ -3,6 +3,7 @@ import { api } from './client'
 export interface ApiKey {
   id: string
   key_preview: string
+  raw_key?: string
   label: string
   created_at: string
   expires_at: string | null
@@ -134,48 +135,91 @@ export async function fetchApiKeys(): Promise<ApiKey[]> {
 }
 
 export async function generateApiKey(label: string, permissions: string[]): Promise<ApiKey> {
-  const { data } = await api.post('/apikey', { label, permissions })
-  return data
+  const { data } = await api.post('/apikey/generate', { user_id: label })
+  const raw = data?.data?.api_key || ''
+  return {
+    id: data?.data?.user_id || label,
+    key_preview: raw ? `${raw.slice(0, 8)}...${raw.slice(-4)}` : '',
+    raw_key: raw || undefined,
+    label,
+    created_at: new Date().toISOString(),
+    expires_at: null,
+    last_used: null,
+    is_active: true,
+    order_mode: 'paper',
+    permissions,
+  }
 }
 
 export async function revokeApiKey(keyId: string): Promise<void> {
-  await api.post(`/apikey/${keyId}/revoke`)
+  await api.post('/apikey/revoke', { user_id: keyId })
 }
 
 export async function toggleOrderMode(mode: 'live' | 'paper'): Promise<void> {
-  await api.put('/apikey/toggle-order-mode', { mode })
+  const backendMode = mode === 'live' ? 'auto' : 'semi_auto'
+  await api.post('/apikey/order_mode', { user_id: 'default', mode: backendMode })
 }
 
 // ── Latency ──────────────────────────────────────────
 
 export async function fetchLatencyStats(): Promise<LatencyStats> {
   const { data } = await api.get('/latency/stats')
-  return data
+  return {
+    avg_latency_ms: data.avg_total ?? 0,
+    p50_ms: data.p50 ?? 0,
+    p95_ms: data.p95 ?? 0,
+    p99_ms: data.p99 ?? 0,
+    min_ms: 0,
+    max_ms: 0,
+    total_requests: data.total_orders ?? 0,
+    by_broker: {},
+  }
 }
 
 export async function fetchLatencyHistory(minutes = 60): Promise<LatencyPoint[]> {
-  const { data } = await api.get('/latency/history', { params: { minutes } })
-  return data.history
+  const hours = Math.max(1, Math.ceil(minutes / 60))
+  const { data } = await api.get('/latency/timeseries', { params: { hours } })
+  const timestamps: string[] = data.timestamps || []
+  const values: number[] = data.values || []
+  return timestamps.map((timestamp, i) => ({
+    timestamp,
+    avg_ms: values[i] ?? 0,
+    p95_ms: values[i] ?? 0,
+    p99_ms: values[i] ?? 0,
+    endpoint: 'all',
+  }))
 }
 
 // ── Traffic ──────────────────────────────────────────
 
 export async function fetchTrafficStats(): Promise<TrafficStats> {
-  const { data } = await api.get('/traffic/stats')
-  return data
+  const [{ data }, { data: bans }] = await Promise.all([
+    api.get('/traffic/stats'),
+    api.get('/traffic/bans').catch(() => ({ data: { data: [] } })),
+  ])
+  return {
+    total_requests: data.total_requests ?? 0,
+    total_errors: data.error_requests ?? 0,
+    error_rate: data.error_rate ?? 0,
+    avg_response_ms: data.avg_duration_ms ?? 0,
+    by_endpoint: Object.fromEntries(
+      (data.top_endpoints || []).map((e: { path: string; count: number }) => [e.path, { count: e.count, errors: 0, avg_ms: 0 }]),
+    ),
+    banned_ips: (bans.data || []).map((b: { ip_address: string }) => b.ip_address),
+  }
 }
 
 export async function fetchTrafficLogs(limit = 100, offset = 0): Promise<TrafficLog[]> {
   const { data } = await api.get('/traffic/logs', { params: { limit, offset } })
-  return data.logs
+  return data.logs || []
 }
 
 export async function banIp(ip: string): Promise<void> {
-  await api.post('/traffic/ban-ip', { ip })
+  await api.post('/traffic/ban', { ip_address: ip, reason: 'Manual ban' })
 }
 
 export async function unbanIp(ip: string): Promise<void> {
-  await api.post('/traffic/unban-ip', { ip })
+  await api.post('/traffic/unban', { ip_address: ip })
 }
 
 // ── PnL Tracker ──────────────────────────────────────
@@ -201,62 +245,157 @@ export async function fetchPnLHistory(): Promise<PnLPoint[]> {
 // ── Action Center ────────────────────────────────────
 
 export async function fetchPendingOrders(): Promise<PendingOrder[]> {
-  const { data } = await api.get('/action-center/pending')
-  return data.orders
+  const { data } = await api.get('/action-center/pending', { params: { status: 'pending' } })
+  return (data.data || []).map((o: any) => {
+    const od = o.order_data || {}
+    return {
+      id: String(o.id),
+      symbol: od.symbol || od.tradingsymbol || '',
+      side: (od.action || od.side || 'BUY').toUpperCase(),
+      quantity: Number(od.quantity ?? 0),
+      price: Number(od.price ?? 0),
+      order_type: od.pricetype || od.order_type || 'MARKET',
+      strategy: o.api_type || '',
+      submitted_at: o.created_at_ist || '',
+      reason: od.strategy || '',
+    }
+  })
 }
 
-export async function approveOrder(orderId: string): Promise<void> {
-  await api.post(`/action-center/${orderId}/approve`)
+export async function approveOrder(orderId: string, userId = 'default'): Promise<void> {
+  await api.post(`/action-center/approve/${orderId}`, { user_id: userId, approved_by: 'admin' })
 }
 
-export async function rejectOrder(orderId: string, reason?: string): Promise<void> {
-  await api.post(`/action-center/${orderId}/reject`, { reason })
+export async function rejectOrder(orderId: string, reason?: string, userId = 'default'): Promise<void> {
+  await api.post(`/action-center/reject/${orderId}`, { user_id: userId, rejected_by: 'admin', reason })
 }
 
 // ── Health ───────────────────────────────────────────
 
 export async function fetchHealthStatus(): Promise<HealthStatus> {
-  const { data } = await api.get('/health/status')
-  return data
+  const { data } = await api.get('/health/detailed')
+  const issues: Array<{ service: string }> = data.issues || []
+  const providers = data.dependencies?.llm_providers || {}
+  const status =
+    data.status === 'healthy'
+      ? 'healthy'
+      : data.status === 'warning' || data.status === 'degraded'
+        ? 'degraded'
+        : 'down'
+  return {
+    status,
+    uptime_seconds: data.uptime_seconds ?? 0,
+    db_connected: !issues.some((i) => i.service === 'database'),
+    broker_connected: data.dependencies?.brokers?.alpaca?.status === 'configured',
+    last_check: new Date().toISOString(),
+    checks: Object.fromEntries(
+      Object.entries(providers).map(([name, info]: [string, any]) => [
+        name,
+        { status: info.status === 'configured' ? 'healthy' : 'degraded', latency_ms: 0 },
+      ]),
+    ),
+  }
 }
 
 export async function fetchHealthHistory(): Promise<HealthPoint[]> {
-  const { data } = await api.get('/health/history')
-  return data.history
+  const { data } = await api.get('/health/metrics', { params: { hours: 24 } })
+  return (data.metrics || []).map((m: any) => ({
+    timestamp: m.timestamp || '',
+    status: m.overall_status || 'unknown',
+    response_time_ms: m.memory_rss_mb ?? 0,
+    db_ok: true,
+    broker_ok: true,
+  }))
 }
 
 // ── Master Contract ──────────────────────────────────
 
 export async function fetchMasterContractStatus(): Promise<MasterContractStatus[]> {
   const { data } = await api.get('/master-contract/status')
-  return data.statuses
+  return (data.data || []).map((s: any) => {
+    const statusMap: Record<string, MasterContractStatus['status']> = {
+      success: 'up_to_date',
+      pending: 'downloading',
+      error: 'stale',
+    }
+    return {
+      exchange: s.broker,
+      symbol_count: Number(s.total_symbols || 0),
+      last_download: s.last_download_time || s.last_updated || null,
+      status: statusMap[s.status] || 'not_downloaded',
+      next_scheduled: null,
+    }
+  })
 }
 
 export async function triggerMasterContractDownload(exchange: string): Promise<void> {
-  await api.post('/master-contract/download', { exchange })
+  await api.post('/master-contract/retry', { broker: exchange, status: 'pending' })
 }
 
 // ── Sandbox ──────────────────────────────────────────
 
 export async function fetchSandboxConfig(): Promise<SandboxConfig> {
   const { data } = await api.get('/sandbox/config')
-  return data
+  const raw: Record<string, { value: string }> = data.data || {}
+  const get = <T>(key: string, fallback: T): T => {
+    const value = raw[key]?.value
+    if (value == null) return fallback
+    if (typeof fallback === 'boolean') return (value === 'true') as unknown as T
+    if (typeof fallback === 'number') return Number(value) as unknown as T
+    if (Array.isArray(fallback)) {
+      try { return JSON.parse(value) as T } catch { return value.split(',').filter(Boolean) as unknown as T }
+    }
+    return value as unknown as T
+  }
+  return {
+    enabled: get('enabled', true),
+    initial_balance: get('initial_balance', 100000),
+    leverage: get('leverage', 1),
+    allowed_symbols: get('allowed_symbols', [] as string[]),
+    max_position_size: get('max_position_size', 0),
+    fee_rate: get('fee_rate', 0),
+    slippage_model: get('slippage_model', 'fixed'),
+  }
 }
 
 export async function updateSandboxConfig(config: Partial<SandboxConfig>): Promise<void> {
-  await api.post('/sandbox/config', config)
+  await Promise.all(
+    Object.entries(config).map(([config_key, value]) =>
+      api.post('/sandbox/config/update', {
+        config_key,
+        config_value: Array.isArray(value) ? JSON.stringify(value) : String(value),
+      }),
+    ),
+  )
 }
 
 // ── Analyzer ─────────────────────────────────────────
 
+function mapAnalyzerLog(row: any): AnalyzerLog {
+  const ok = String(row.status || '').toUpperCase() !== 'FAILED'
+  return {
+    id: row.id,
+    timestamp: row.timestamp || '',
+    method: row.order_type || 'ORDER',
+    endpoint: row.symbol || row.order_id || '',
+    status_code: ok ? 200 : 500,
+    response_ms: row.total_latency_ms ?? row.rtt_ms ?? 0,
+    request_body: null,
+    response_body: null,
+    error_message: row.error || null,
+  }
+}
+
 export async function fetchAnalyzerLogs(limit = 100, offset = 0): Promise<AnalyzerLog[]> {
   const { data } = await api.get('/analyzer/logs', { params: { limit, offset } })
-  return data.logs
+  return (data.data || []).map(mapAnalyzerLog)
 }
 
 export async function fetchAnalyzerLogDetail(logId: number): Promise<AnalyzerLog> {
-  const { data } = await api.get(`/analyzer/log/${logId}`)
-  return data
+  const logs = await fetchAnalyzerLogs(1000, 0)
+  const found = logs.find((l) => l.id === logId)
+  if (!found) throw new Error(`Analyzer log ${logId} not found`)
+  return found
 }
 
 

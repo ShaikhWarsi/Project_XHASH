@@ -52,13 +52,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(STORAGE_THEME, t)
     setResolvedTheme(resolveTheme(t))
     try {
-      fetch('/api/user/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: t }),
-      }).catch(() => {})
-    } catch {}
-    try {
       const channel = new BroadcastChannel('te-sync')
       channel.postMessage({ type: 'THEME_CHANGED', payload: { theme: t }, tabId: 'theme', timestamp: Date.now() })
       channel.close()

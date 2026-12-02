@@ -20,9 +20,9 @@ interface AlertRule {
 }
 
 const BOT_TYPES: BotConfig[] = [
-  { type: 'discord', name: 'Discord', icon: '💬', description: 'Send alerts and signals to your Discord server via webhook' },
-  { type: 'slack', name: 'Slack', icon: '🔷', description: 'Post updates to Slack channels using Incoming Webhooks' },
-  { type: 'telegram', name: 'Telegram', icon: '✈️', description: 'Receive notifications via Telegram bot messages' },
+  { type: 'discord-alerts', name: 'Discord', icon: '💬', description: 'Send alerts and signals to your Discord server via webhook' },
+  { type: 'slack-trading', name: 'Slack', icon: '🔷', description: 'Post updates to Slack channels using Incoming Webhooks' },
+  { type: 'telegram-signals', name: 'Telegram', icon: '✈️', description: 'Receive notifications via Telegram bot messages' },
 ]
 
 const ALERT_TYPE_OPTIONS = ['signal', 'order_fill', 'error', 'drawdown', 'risk']
@@ -34,11 +34,18 @@ export default function BotsPage() {
   const [testingBot, setTestingBot] = useState<Record<string, 'idle' | 'testing' | 'success' | 'failure'>>({})
   const [channelLists, setChannelLists] = useState<Record<string, string[]>>({})
   const [listingChannels, setListingChannels] = useState<Record<string, boolean>>({})
-  const [rules, setRules] = useState<AlertRule[]>([])
+  const [rules, setRules] = useState<AlertRule[]>(() => {
+    try {
+      const saved = localStorage.getItem('te-alert-rules')
+      return saved ? (JSON.parse(saved) as AlertRule[]) : []
+    } catch {
+      return []
+    }
+  })
   const [newRule, setNewRule] = useState<AlertRule>({
     id: '',
     enabled: true,
-    bot_type: 'discord',
+    bot_type: 'discord-alerts',
     alert_types: ['signal'],
     min_severity: 'WARN',
   })
@@ -59,7 +66,10 @@ export default function BotsPage() {
       return
     }
     try {
-      await api.post(`/bots/${type}/connect`, { webhook })
+      await api.put(`/integrations/bots/${type}/config`, {
+        enabled: true,
+        config: type.startsWith('telegram') ? { bot_token: webhook } : { webhook_url: webhook },
+      })
       addToast(`${type} connected successfully`, 'success')
       closeModal(type)
     } catch {
@@ -70,7 +80,8 @@ export default function BotsPage() {
   const handleTest = async (type: string) => {
     setTestingBot((t) => ({ ...t, [type]: 'testing' }))
     try {
-      await api.post(`/bots/${type}/test`, { webhook: webhookInputs[type] || '' })
+      const { data } = await api.post(`/integrations/bots/${type}/test`)
+      if (!data.success) throw new Error(data.message || 'Test failed')
       setTestingBot((t) => ({ ...t, [type]: 'success' }))
       addToast(`${type} test message sent`, 'success')
     } catch {
@@ -82,9 +93,9 @@ export default function BotsPage() {
   const handleListChannels = async (type: string) => {
     setListingChannels((l) => ({ ...l, [type]: true }))
     try {
-      const res = await api.get(`/bots/${type}/channels`)
-      const channels = res.data.channels || res.data || []
-      setChannelLists((c) => ({ ...c, [type]: channels }))
+      const res = await api.get(`/integrations/bots/${type}`)
+      const configKeys = Object.keys(res.data.config || {})
+      setChannelLists((c) => ({ ...c, [type]: configKeys }))
     } catch {
       addToast(`Failed to list ${type} channels`, 'error')
     }
@@ -103,7 +114,7 @@ export default function BotsPage() {
 
   const saveRules = async () => {
     try {
-      await api.post('/bots/rules', { rules })
+      localStorage.setItem('te-alert-rules', JSON.stringify(rules))
       addToast('Alert routing rules saved', 'success')
     } catch {
       addToast('Failed to save rules', 'error')
@@ -190,7 +201,7 @@ export default function BotsPage() {
               type="text"
               value={webhookInputs[bot.type] || ''}
               onChange={(e) => setWebhookInputs((w) => ({ ...w, [bot.type]: e.target.value }))}
-              placeholder={bot.type === 'telegram' ? 'Bot Token' : 'Webhook URL'}
+              placeholder={bot.type.startsWith('telegram') ? 'Bot Token' : 'Webhook URL'}
               className="w-full px-2.5 py-1.5 text-[10px] font-mono outline-none rounded-sm mb-3"
               style={{
                 background: 'var(--input-bg)',

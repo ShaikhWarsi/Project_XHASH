@@ -6,6 +6,7 @@ import Badge from '../components/ui/Badge'
 import Skeleton from '../components/Skeleton'
 import { useToastStore } from '../store/toast'
 import { MessageSquare, Send, RefreshCw } from 'lucide-react'
+import { api } from '../api/client'
 
 interface BotConfig {
   bot_token: string
@@ -31,8 +32,8 @@ export default function TelegramBotDashboard() {
   const load = async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/integrations/bots/telegram-signals')
-      if (res.ok) setBot(await res.json())
+      const { data } = await api.get('/integrations/bots/telegram-signals')
+      setBot(data)
     } catch {
       addToast('Failed to load bot config', 'error')
     } finally {
@@ -45,12 +46,7 @@ export default function TelegramBotDashboard() {
   const toggle = async () => {
     if (!bot) return
     try {
-      const res = await fetch(`/api/integrations/bots/telegram-signals/toggle`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !bot.enabled }),
-      })
-      const data = await res.json()
+      const { data } = await api.post('/integrations/bots/telegram-signals/toggle', { enabled: !bot.enabled })
       setBot(data.bot)
       addToast(`Bot ${data.bot.enabled ? 'enabled' : 'disabled'}`, 'success')
     } catch (err: any) {
@@ -61,12 +57,9 @@ export default function TelegramBotDashboard() {
   const updateConfig = async (key: string, value: string) => {
     if (!bot) return
     try {
-      const res = await fetch(`/api/integrations/bots/telegram-signals/config`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: { ...bot.config, [key]: value } }),
+      const { data } = await api.put('/integrations/bots/telegram-signals/config', {
+        config: { ...bot.config, [key]: value },
       })
-      const data = await res.json()
       setBot(data.bot)
       addToast('Config updated', 'success')
     } catch (err: any) {
@@ -77,8 +70,7 @@ export default function TelegramBotDashboard() {
   const test = async () => {
     if (!bot) return
     try {
-      const res = await fetch(`/api/integrations/bots/telegram-signals/test`, { method: 'POST' })
-      const data = await res.json()
+      const { data } = await api.post('/integrations/bots/telegram-signals/test')
       addToast(data.message, data.success ? 'success' : 'error')
       if (data.success) load()
     } catch (err: any) {
@@ -90,12 +82,12 @@ export default function TelegramBotDashboard() {
     if (!bot || !message.trim()) return
     setSending(true)
     try {
-      const res = await fetch('/api/integrations/send-alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bot_name: 'telegram-signals', title: 'Manual', message, level: 'info' }),
+      const { data } = await api.post('/integrations/send-alert', {
+        bot_name: 'telegram-signals',
+        title: 'Manual',
+        message,
+        level: 'info',
       })
-      const data = await res.json()
       addToast(data.message, data.success ? 'success' : 'error')
       if (data.success) setMessage('')
     } catch (err: any) {

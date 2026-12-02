@@ -68,8 +68,11 @@ async def run_hedge_fund(request_data: HedgeFundRequest, request: Request):
                 agents: list[PersonaAgent] = []
                 seen_keys: set[str] = set()
                 for node in request_data.graph_nodes:
-                    agent_key = ((getattr(node.data, 'agent_key', None) or getattr(node.data, 'agentKey', None) or "")).replace(" ", "_").lower()
-                    if agent_key in seen_keys:
+                    raw_data = node.data if isinstance(node.data, dict) else getattr(node.data, "__dict__", {})
+                    agent_key = (
+                        (raw_data.get("agent_key") or raw_data.get("agentKey") or getattr(node.data, "agent_key", None) or "")
+                    ).replace(" ", "_").lower()
+                    if not agent_key or agent_key in seen_keys:
                         continue
                     seen_keys.add(agent_key)
                     entry = _AGENT_MAP.get(agent_key)
@@ -77,12 +80,17 @@ async def run_hedge_fund(request_data: HedgeFundRequest, request: Request):
                         import importlib
                         mod = importlib.import_module(entry[0])
                         cls = getattr(mod, entry[1])
-                        info = AGENT_REGISTRY.get(agent_key, {})
-                        agents.append(cls(agent_key, info.get("name", agent_key.replace("_", " ").title()), info.get("description", "")))
+                        try:
+                            agents.append(cls(agent_key))
+                        except TypeError:
+                            agents.append(cls())
 
                 if not agents:
                     from agents.hedge_fund.warren_buffett import WarrenBuffettAgent
-                    agents.append(WarrenBuffettAgent("warren_buffett", "Warren Buffett", "Value investor focused on moats"))
+                    try:
+                        agents.append(WarrenBuffettAgent("warren_buffett"))
+                    except TypeError:
+                        agents.append(WarrenBuffettAgent())
                     _simulated_fallback = True
                 else:
                     _simulated_fallback = False
@@ -91,11 +99,39 @@ async def run_hedge_fund(request_data: HedgeFundRequest, request: Request):
 
                 yield ProgressUpdateEvent(agent="system", ticker=None, status=f"Running {len(agents)} agents on {len(request_data.tickers)} tickers").to_sse()
 
+                def _build_signals_and_prices(tickers: list[str], start: str, end: str):
+                    import yfinance as yf
+                    import pandas as pd
+                    from core.models import SignalMatrix
+                    signals_map: dict = {}
+                    prices_dict: dict = {}
+                    for tk in tickers:
+                        try:
+                            df = yf.download(tk, start=start, end=end, progress=False)
+                            if not df.empty:
+                                if isinstance(df.columns, pd.MultiIndex):
+                                    df.columns = df.columns.get_level_values(0)
+                                prices_dict[tk] = df
+                                close = df["Close"].astype(float)
+                                ret_20 = float((close.iloc[-1] / close.iloc[max(0, len(close) - 20)] - 1.0)) if len(close) > 1 else 0.0
+                                signals_map[tk] = max(-1.0, min(1.0, ret_20 * 5.0))
+                        except Exception:
+                            pass
+                    return SignalMatrix(signals=signals_map) if signals_map else None, prices_dict
+
+                signals_matrix, prices_map = await asyncio.to_thread(
+                    _build_signals_and_prices,
+                    request_data.tickers,
+                    request_data.start_date,
+                    request_data.end_date,
+                )
+
                 result = await asyncio.to_thread(
                     orchestrator.deliberate,
                     tickers=request_data.tickers,
                     portfolio=portfolio,
-                    signals=None,
+                    signals=signals_matrix,
+                    prices=prices_map or None,
                 )
 
                 if await request.is_disconnected():
@@ -176,7 +212,10 @@ async def backtest_hedge_fund(request_data: BacktestRequest, request: Request):
                 from agents.hedge_fund import HedgeFundOrchestrator
 
                 from agents.hedge_fund.warren_buffett import WarrenBuffettAgent
-                agent = WarrenBuffettAgent("warren_buffett", "Warren Buffett", "Value investor")
+                try:
+                    agent = WarrenBuffettAgent("warren_buffett")
+                except TypeError:
+                    agent = WarrenBuffettAgent()
                 orchestrator = HedgeFundOrchestrator(persona_agents=[agent])
 
                 dates = pd.bdate_range(request_data.start_date, request_data.end_date)

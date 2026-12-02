@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -186,6 +187,9 @@ async def connect_broker(body: BrokerConnectRequest):
         raise HTTPException(400, f"Unknown broker: {provider}. Supported: {list(SUPPORTED_BROKERS.keys())}")
 
     test_result = await _test_connection(provider, body.config)
+    if test_result.get("connected"):
+        from api.services.execution_router import execution_router
+        await execution_router.connect_broker(provider, body.config)
 
     config_id = f"brk_{uuid.uuid4().hex[:8]}"
     _broker_configs[config_id] = {
@@ -263,13 +267,18 @@ async def test_broker_connection(config_id: str):
     return {"config_id": config_id, "provider": cfg["provider"], **result}
 
 
+@router.get("/status")
+async def get_broker_status():
+    from api.services.execution_router import execution_router
+    return execution_router.status()
+
+
 @router.post("/configs/{config_id}/disconnect")
 async def disconnect_broker(config_id: str):
     if config_id not in _broker_configs:
         raise HTTPException(404, f"Config {config_id} not found")
     _broker_configs[config_id]["connected"] = False
     _broker_configs[config_id]["disconnected_at"] = datetime.now(timezone.utc).isoformat()
+    from api.services.execution_router import execution_router
+    execution_router.disconnect_broker()
     return {"status": "ok", "message": "Broker disconnected"}
-
-
-import asyncio

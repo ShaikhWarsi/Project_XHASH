@@ -31,6 +31,8 @@ const THEME_OPTIONS = [
   { value: 'cyber', label: 'Cyber Neon', desc: 'Cyan/blue cyberpunk' },
   { value: 'terminal', label: 'Terminal', desc: 'Minimalist monochrome' },
   { value: 'light', label: 'Light', desc: 'Clean light mode' },
+  { value: 'highcontrast', label: 'High Contrast', desc: 'Maximum legibility' },
+  { value: 'sunlight', label: 'Sunlight', desc: 'Daylight outdoor mode' },
 
 ]
 
@@ -161,7 +163,7 @@ export default function Settings() {
   const testProvider = async (provider: string) => {
     setProviderTesting((p) => ({ ...p, [provider]: 'testing' }))
     try {
-      await api.post(`/config/providers/test/${provider}`)
+      await api.post('/providers/test', { provider })
       setProviderTesting((p) => ({ ...p, [provider]: 'success' }))
     } catch (e) {
       setProviderTesting((p) => ({ ...p, [provider]: 'failure' }))

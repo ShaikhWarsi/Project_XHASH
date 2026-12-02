@@ -1,3 +1,5 @@
+import { api } from './client'
+
 export interface ChinaMarketData {
   symbol: string
   name: string
@@ -9,13 +11,11 @@ export interface ChinaMarketData {
 }
 
 export async function fetchChinaStocks(): Promise<{ stocks: ChinaMarketData[] }> {
-  const res = await fetch('/api/china/stocks')
-  if (!res.ok) throw new Error('Failed to fetch China stocks')
-  return res.json()
+  const { data } = await api.get('/china/stocks')
+  return data
 }
 
 export async function fetchChinaIndices(): Promise<{ indices: ChinaMarketData[] }> {
-  const res = await fetch('/api/china/indices')
-  if (!res.ok) throw new Error('Failed to fetch China indices')
-  return res.json()
+  const { data } = await api.get('/china/indices')
+  return data
 }

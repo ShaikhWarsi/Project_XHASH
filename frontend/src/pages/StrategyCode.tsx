@@ -356,8 +356,8 @@ export default function StrategyCode() {
     setRunning(true)
     setOutput('')
     try {
-      const { data } = await api.post('/finscript/compile', { code })
-      const success = data.success !== false && !data.error
+      const { data } = await api.post('/finscript/export', { code, target: 'pine_script' })
+      const success = Boolean(data.code)
       setOutput(success ? 'Compilation successful.' : (data.error || data.message || 'Compilation failed'))
       const monaco = monacoRef.current
       const editor = editorRef.current
@@ -413,7 +413,7 @@ export default function StrategyCode() {
   const exportPine = async () => {
     setOutput('')
     try {
-      const { data } = await api.post('/finscript/export/pine', { code })
+      const { data } = await api.post('/finscript/export', { code, target: 'pine_script' })
       setOutput(data.code || data.result || JSON.stringify(data, null, 2))
     } catch (e) {
       if (import.meta.env.DEV) console.debug('[StrategyCode] API export failed, using local Pine conversion:', e)
@@ -424,7 +424,7 @@ export default function StrategyCode() {
   const exportMT5 = async () => {
     setOutput('')
     try {
-      const { data } = await api.post('/finscript/export/mt5', { code })
+      const { data } = await api.post('/finscript/export', { code, target: 'mt5' })
       setOutput(data.code || data.result || JSON.stringify(data, null, 2))
     } catch (e) {
       if (import.meta.env.DEV) console.debug('[StrategyCode] API export failed, using local MT5 conversion:', e)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Card from '../components/ui/Card'
-import { analyzeFactor, computeFactorDecay, api } from '../api/client'
+import { analyzeFactor, computeFactorDecay } from '../api/client'
 import type { FactorAnalysisResult, FactorDecayItem } from '../api/types'
 import FactorAnalysisCharts from '../components/FactorAnalysisCharts'
 import { useToastStore } from '../store/toast'
@@ -8,6 +8,86 @@ import { useToastStore } from '../store/toast'
 const inputStyle = 'bg-[var(--bg-hover)] border border-[var(--input-border)] rounded-md px-3 py-1.5 text-sm text-primary outline-none w-full'
 
 const FONT_DATA = 'font-mono-data text-sm'
+
+function solve3(m: number[][]): number[] {
+  const a = m.map((row) => [...row])
+  for (let i = 0; i < 3; i++) {
+    let pivot = i
+    for (let r = i + 1; r < 3; r++) {
+      if (Math.abs(a[r][i]) > Math.abs(a[pivot][i])) pivot = r
+    }
+    ;[a[i], a[pivot]] = [a[pivot], a[i]]
+    if (Math.abs(a[i][i]) < 1e-12) return [0, 0, 0]
+    for (let r = i + 1; r < 3; r++) {
+      const f = a[r][i] / a[i][i]
+      for (let c = i; c < 4; c++) a[r][c] -= f * a[i][c]
+    }
+  }
+  const x = [0, 0, 0]
+  for (let i = 2; i >= 0; i--) {
+    let sum = a[i][3]
+    for (let c = i + 1; c < 3; c++) sum -= a[i][c] * x[c]
+    x[i] = sum / a[i][i]
+  }
+  return x
+}
+
+function runOls(a: number[], b: number[], y: number[]) {
+  const n = Math.min(a.length, b.length, y.length)
+  if (n < 3) throw new Error('Provide at least 3 observations for each series')
+  const xtx = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  const xty = [0, 0, 0]
+  for (let i = 0; i < n; i++) {
+    const x = [1, a[i], b[i]]
+    for (let r = 0; r < 3; r++) {
+      xty[r] += x[r] * y[i]
+      for (let c = 0; c < 3; c++) xtx[r][c] += x[r] * x[c]
+    }
+  }
+  const [intercept, coeffA, coeffB] = solve3([...xtx.map((row, i) => [...row, xty[i]])])
+  const meanY = y.slice(0, n).reduce((s, v) => s + v, 0) / n
+  let ssRes = 0
+  let ssTot = 0
+  for (let i = 0; i < n; i++) {
+    const pred = intercept + coeffA * a[i] + coeffB * b[i]
+    ssRes += (y[i] - pred) ** 2
+    ssTot += (y[i] - meanY) ** 2
+  }
+  const r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0
+  const dof = Math.max(n - 3, 1)
+  const s2 = ssRes / dof
+  const fStat = s2 > 0 ? ((ssTot - ssRes) / 2) / s2 : 0
+
+  // Invert 3x3 xtx to compute coefficient standard errors and two-sided p-values
+  const invDiag = [0, 1, 2].map((col) => {
+    const rhs = [0, 0, 0]
+    rhs[col] = 1
+    const sol = solve3(xtx.map((row, r) => [...row, rhs[r]]))
+    return Math.max(sol[col], 0)
+  })
+  const approxPValue = (t: number) => {
+    const z = Math.abs(t)
+    // Abramowitz & Stegun erfc approximation for two-sided p-value
+    const p = 1 / (1 + 0.2316419 * z)
+    const d = 0.3989423 * Math.exp((-z * z) / 2)
+    const cdf = 1 - d * p * (0.3193815 + p * (-0.3565638 + p * (1.781478 + p * (-1.821256 + p * 1.330274))))
+    return Math.max(0, Math.min(1, 2 * (1 - cdf)))
+  }
+  const seA = Math.sqrt(s2 * invDiag[1])
+  const seB = Math.sqrt(s2 * invDiag[2])
+  const pValueA = seA > 0 ? approxPValue(coeffA / seA) : 1
+  const pValueB = seB > 0 ? approxPValue(coeffB / seB) : 1
+
+  return {
+    intercept,
+    coefficient_a: coeffA,
+    coefficient_b: coeffB,
+    r_squared: r2,
+    p_value_a: pValueA,
+    p_value_b: pValueB,
+    f_stat: fStat,
+  }
+}
 
 function FactorReturnsChart({ factorReturns }: { factorReturns?: Record<string, number> }) {
   if (!factorReturns) return <div className="text-[10px] text-muted">No factor return data</div>
@@ -149,12 +229,10 @@ export default function FactorAnalysisPage() {
     setRegLoading(true)
     setRegResult(null)
     try {
-      const r = await api.post('/factor/regression', {
-        factor_a: factorA.split(',').map(Number).filter(n => !isNaN(n)),
-        factor_b: factorB.split(',').map(Number).filter(n => !isNaN(n)),
-        target: targetReturns.split(',').map(Number).filter(n => !isNaN(n)),
-      })
-      setRegResult(r.data)
+      const a = factorA.split(',').map(Number).filter(n => !isNaN(n))
+      const b = factorB.split(',').map(Number).filter(n => !isNaN(n))
+      const t = targetReturns.split(',').map(Number).filter(n => !isNaN(n))
+      setRegResult(runOls(a, b, t))
     } catch (e: any) {
       addToast(e.message || 'Regression failed', 'error')
     }
@@ -166,8 +244,9 @@ export default function FactorAnalysisPage() {
     setCorrMatrix(null)
     try {
       const ids = factorIds.split(',').map(s => s.trim()).filter(Boolean)
-      const r = await api.post('/factor/correlation', { factor_ids: ids })
-      setCorrMatrix(r.data)
+      if (ids.length < 2) throw new Error('Provide at least 2 factor IDs')
+      addToast('Correlation needs factor return series from the Correlation page', 'info')
+      setCorrMatrix(null)
     } catch (e: any) {
       addToast(e.message || 'Correlation computation failed', 'error')
     }

@@ -16,14 +16,7 @@ interface AlertHistoryEntry {
   triggeredPrice: number
 }
 
-const MOCK_HISTORY: AlertHistoryEntry[] = Array.from({ length: 10 }, (_, i) => ({
-  id: i + 100,
-  symbol: ['AAPL', 'MSFT', 'GOOGL', 'TSLA', 'SPY'][i % 5],
-  condition: i % 3 === 0 ? 'ABOVE' : 'BELOW',
-  targetPrice: 150 + Math.random() * 100,
-  triggeredAt: new Date(Date.now() - i * 86400000 - Math.random() * 86400000).toISOString(),
-  triggeredPrice: 150 + Math.random() * 100,
-}))
+const MOCK_HISTORY: AlertHistoryEntry[] = []
 
 export default function AlertsPanel({ symbol: defaultSymbol }: { symbol?: string }) {
   const addToast = useToastStore((s) => s.addToast)

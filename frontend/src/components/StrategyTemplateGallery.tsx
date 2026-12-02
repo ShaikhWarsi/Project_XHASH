@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import Card from './ui/Card'
 import { useToastStore } from '../store/toast'
 import { FileText, Play, Download } from 'lucide-react'
+import { api } from '../api/client'
 
 interface Template {
   name: string
@@ -17,9 +18,8 @@ export function StrategyTemplateGallery() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/finscript/templates')
-      .then((r) => r.json())
-      .then((data) => {
+    api.get('/finscript/templates')
+      .then(({ data }) => {
         if (cancelled) return
         const list = Array.isArray(data) ? data : data.templates || []
         setTemplates(list)

@@ -15,8 +15,11 @@ class MMCAnalysisResult:
     upside_prob: float
     downside_prob: float
     bias: str
-    eqh_count: int
-    eql_count: int
+    action: str = "WAIT"
+    confidence: float = 0.0
+    action_reason: str = ""
+    eqh_count: int = 0
+    eql_count: int = 0
     order_blocks: list[dict] = field(default_factory=list)
     bos_choch_levels: list[dict] = field(default_factory=list)
     candle_patterns: list[dict] = field(default_factory=list)
@@ -44,6 +47,9 @@ class MMCAnalysisResult:
             "bias": self.bias,
             "upside_prob": sf(self.upside_prob),
             "downside_prob": sf(self.downside_prob),
+            "action": self.action,
+            "confidence": sf(self.confidence),
+            "action_reason": self.action_reason,
             "eqh_count": self.eqh_count,
             "eql_count": self.eql_count,
             "order_blocks": sf(self.order_blocks),
@@ -133,6 +139,11 @@ class MMCAnalyzer:
         else:
             bias = "NEUTRAL"
 
+        action, confidence, action_reason = self._decide_action(
+            prob_upside, prob_downside, bias, ob_upside, ob_downside, pat_upside, pat_downside,
+            eqh_count, eql_count,
+        )
+
         bos_data = smc_results.get("bos_choch", pd.DataFrame())
         bos_levels = self._extract_bos_choch(bos_data) if len(bos_data) > 0 else []
 
@@ -200,6 +211,9 @@ class MMCAnalyzer:
             upside_prob=round(float(prob_upside), 1),
             downside_prob=round(float(prob_downside), 1),
             bias=bias,
+            action=action,
+            confidence=confidence,
+            action_reason=action_reason,
             eqh_count=eqh_count,
             eql_count=eql_count,
             order_blocks=ob_list,
@@ -216,6 +230,64 @@ class MMCAnalyzer:
             },
             last_price=float(last_price),
         )
+
+    @staticmethod
+    def _decide_action(
+        upside: float,
+        downside: float,
+        bias: str,
+        ob_upside: float,
+        ob_downside: float,
+        pat_upside: float,
+        pat_downside: float,
+        eqh_count: int,
+        eql_count: int,
+    ) -> tuple[str, float, str]:
+        total = upside + downside
+        edge = abs(upside - downside)
+        strength = min(1.0, max(upside, downside) / 60.0)
+        dominance = edge / total if total > 0 else 0.0
+        confidence = round(min(1.0, 0.6 * strength + 0.4 * dominance), 2)
+
+        drivers = []
+        if ob_upside > ob_downside:
+            drivers.append(f"bullish order block (+{ob_upside:.0f})")
+        elif ob_downside > ob_upside:
+            drivers.append(f"bearish order block (+{ob_downside:.0f})")
+        if pat_upside > pat_downside:
+            drivers.append(f"bullish candle pattern (+{pat_upside:.0f})")
+        elif pat_downside > pat_upside:
+            drivers.append(f"bearish candle pattern (+{pat_downside:.0f})")
+        if eqh_count > eql_count:
+            drivers.append(f"{eqh_count} equal highs")
+        elif eql_count > eqh_count:
+            drivers.append(f"{eql_count} equal lows")
+
+        if max(upside, downside) < 20 or edge < 10:
+            action = "WAIT"
+            reason = (
+                f"No high-conviction setup: upside {upside:.0f} vs downside {downside:.0f}. "
+                "Wait for an order-block touch or clearer liquidity signal."
+            )
+        elif confidence < 0.55:
+            action = "HOLD"
+            reason = (
+                f"{bias.title()} bias, but the edge is weak (confidence {confidence:.0%}). "
+                "Hold existing exposure and wait for confirmation."
+            )
+        elif upside > downside:
+            action = "BUY"
+            reason = (
+                f"Bullish confluence ({confidence:.0%} confidence): upside {upside:.0f} vs "
+                f"downside {downside:.0f}" + (f"; {', '.join(drivers)}" if drivers else "") + "."
+            )
+        else:
+            action = "SELL"
+            reason = (
+                f"Bearish confluence ({confidence:.0%} confidence): downside {downside:.0f} vs "
+                f"upside {upside:.0f}" + (f"; {', '.join(drivers)}" if drivers else "") + "."
+            )
+        return action, confidence, reason
 
     def _directional_change(self, sigma: float = 0.02):
         close = self._df["close"].values
@@ -557,8 +629,11 @@ class MMCAnalyzer:
                 "connections": connections,
             })
 
+        action = self._last_result.action
+        action_conf = self._last_result.confidence
         html = self._build_html(
-            symbol, interval, last_price, upside, downside, eqh_cnt, eql_cnt, bias_emoji,
+            symbol, interval, last_price, upside, downside, eqh_cnt, eql_cnt,
+            f"{bias_emoji} | Action: {action} ({action_conf:.0%})",
             ohlc_data, patterns_json, eqh_lines, eql_lines, ob_boxes, bos_lines,
             zigzag_lines, harmonic_lines,
         )
@@ -567,22 +642,25 @@ class MMCAnalyzer:
     def _build_html(self, symbol, interval, last_price, upside, downside,
                     eqh_cnt, eql_cnt, bias, ohlc_data, patterns, eqh_lines,
                     eql_lines, ob_boxes, bos_lines, zigzag_lines, harmonic_lines) -> str:
+        import html as _html
         import json as _json
 
         def js(v):
             return _json.dumps(v)
 
+        safe_symbol = _html.escape(str(symbol))
+        safe_interval = _html.escape(str(interval))
         info_text = (
-            f"{symbol}  |  {interval}  |  "
+            f"{safe_symbol}  |  {safe_interval}  |  "
             f"Price: {last_price:,.2f}  |  "
             f"Upside: {upside}%  |  Downside: {downside}%  |  "
-            f"EQH: {eqh_cnt}  |  EQL: {eql_cnt}  |  Bias: {bias}"
+            f"EQH: {eqh_cnt}  |  EQL: {eql_cnt}  |  Bias: {_html.escape(str(bias))}"
         )
 
         return f'''<!DOCTYPE html>
 <html lang="">
 <head>
-    <title>MMC Chart - {symbol}</title>
+    <title>MMC Chart - {safe_symbol}</title>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
@@ -591,24 +669,36 @@ class MMCAnalyzer:
         body {{
             background: #0E1117;
             color: #DDE1E7;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
             overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            width: 100vw;
+            height: 100vh;
         }}
-        #chart {{ width: 100vw; height: 100vh; }}
         #topbar {{
-            display: flex; align-items: center; justify-content: center;
-            padding: 8px 16px; background: #131722;
-            border-bottom: 1px solid #2a2e39; font-size: 14px;
-            color: #d1d4dc; min-height: 40px;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 6px 14px; background: #131722;
+            border-bottom: 1px solid #2a2e39; font-size: 11px;
+            color: #d1d4dc; font-family: monospace;
+            flex-shrink: 0;
+        }}
+        #chart {{
+            flex: 1;
+            width: 100%;
+            min-height: 0;
         }}
     </style>
 </head>
 <body>
-    <div id="topbar">{info_text}</div>
+    <div id="topbar"><span>{info_text}</span></div>
     <div id="chart"></div>
     <script>
     (() => {{
-        const chart = LightweightCharts.createChart(document.getElementById('chart'), {{
+        const container = document.getElementById('chart');
+        const chart = LightweightCharts.createChart(container, {{
+            width: container.clientWidth || window.innerWidth,
+            height: container.clientHeight || (window.innerHeight - 35),
             layout: {{
                 background: {{ color: '#0E1117' }},
                 textColor: '#DDE1E7',
@@ -621,6 +711,15 @@ class MMCAnalyzer:
                 vertLine: {{ color: '#6B6B6B', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#2a2e39' }},
                 horzLine: {{ color: '#6B6B6B', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#2a2e39' }},
             }},
+        }});
+
+        window.addEventListener('resize', () => {{
+            if (container.clientWidth && container.clientHeight) {{
+                chart.applyOptions({{
+                    width: container.clientWidth,
+                    height: container.clientHeight,
+                }});
+            }}
         }});
 
         const candleSeries = chart.addCandlestickSeries({{
@@ -759,6 +858,9 @@ class MMCAnalyzer:
             upside_prob=0.0,
             downside_prob=0.0,
             bias="NEUTRAL",
+            action="WAIT",
+            confidence=0.0,
+            action_reason=f"No action: {reason}",
             eqh_count=0,
             eql_count=0,
             probabilities={"error": reason},

@@ -8,6 +8,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
+
+# Ensure project root takes precedence over any other installed package
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(_ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_ROOT_DIR))
+elif sys.path[0] != str(_ROOT_DIR):
+    sys.path.remove(str(_ROOT_DIR))
+    sys.path.insert(0, str(_ROOT_DIR))
 
 import uvicorn
 
@@ -55,6 +65,7 @@ def main():
         print(f"  {method:<6} {path:<30} {desc}")
     print(f"\nDatabase: {args.db}")
     print(f"Docs:     http://{args.host}:{args.port}/docs\n")
+    print(f"OpenAPI paths: {len(app.openapi()['paths'])}")
 
     uvicorn.run(app, host=args.host, port=args.port, reload=args.reload)
 

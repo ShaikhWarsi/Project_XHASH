@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react'
 import { Sparkles, X } from 'lucide-react'
+import { api } from '../../api/client'
 
 interface CandleData {
   time: string | number
@@ -43,23 +44,17 @@ export function AIChartInspector({ candle, symbol, onClose }: InspectorProps) {
     setError('')
     setAnalysis(null)
     try {
-      const res = await fetch('/api/ai/inspect-pattern', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbol,
-          candle: {
-            time: candle.time,
-            open: candle.open,
-            high: candle.high,
-            low: candle.low,
-            close: candle.close,
-            volume: candle.volume,
-          },
-        }),
+      const { data: json } = await api.post('/ai/inspect-pattern', {
+        symbol,
+        candle: {
+          time: candle.time,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+          volume: candle.volume,
+        },
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const json = await res.json()
       setAnalysis(json.content || json.analysis || json.explanation || JSON.stringify(json))
     } catch (e: unknown) {
       setError((e as Error).message || 'Failed to analyze')

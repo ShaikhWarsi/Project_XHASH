@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -58,13 +58,21 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+class RequestIdFormatter(logging.Formatter):
+    def format(self, record):
+        if not hasattr(record, "request_id"):
+            record.request_id = request_id_var.get() or "-"
+        return super().format(record)
+
+
 logging.getLogger().addFilter(RequestIdFilter())
 logging.getLogger().addFilter(PiiRedactFilter())
 _log_fmt = os.environ.get("LOG_FORMAT", "dev")
 if _log_fmt != "json":
     for h in logging.getLogger().handlers:
-        if h.formatter and not h.formatter._fmt.startswith("[%(request_id)s"):
-            h.setFormatter(logging.Formatter("[%(request_id)s] %(levelname)s %(name)s: %(message)s"))
+        fmt = getattr(h.formatter, "_fmt", "") if h.formatter else ""
+        if fmt and not fmt.startswith("[%(request_id)s"):
+            h.setFormatter(RequestIdFormatter("[%(request_id)s] %(levelname)s %(name)s: %(message)s"))
 
 _STRUCTLOG_AVAILABLE = False
 _LOG_FORMAT = os.environ.get("LOG_FORMAT", "dev")  # dev | json
@@ -202,6 +210,7 @@ from .routes.health_routes import router as health_router
 from .routes.apikey import router as apikey_router
 from .routes.latency import router as latency_router
 from .routes.traffic import router as traffic_router
+from .routes.security_routes import router as security_admin_router
 from .routes.health_detailed import router as health_detailed_router
 from .routes.master_contract_status import router as master_contract_router
 from .routes.action_center import router as action_center_router
@@ -228,7 +237,6 @@ from .routes.gc_webhook import router as gc_webhook_router
 from .routes.playground import router as playground_router
 from .routes.whatsapp import router as whatsapp_router
 from .routes.strategy_portfolio import router as strategy_portfolio_router
-from .routes.security_routes import router as security_admin_router
 from .routes.symbols import router as symbols_router
 from persistence import init_db, close_db
 from persistence.database import _engine as db_engine
@@ -602,8 +610,11 @@ async def _shutdown():
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
+    print("[LIFESPAN] starting _startup()", flush=True)
     await _startup()
+    print("[LIFESPAN] _startup() finished, yielding", flush=True)
     yield
+    print("[LIFESPAN] shutting down", flush=True)
     await _shutdown()
 
 
@@ -786,30 +797,59 @@ def create_app(title: str = "Trading Engine API") -> FastAPI:
     auth_disabled_in_dev = dev_mode and os.getenv("AUTH_DISABLED", "").lower() in ("true", "1", "yes")
 
     if auth_disabled_in_dev:
+        app.state.api_key = None
         logger.warning("AUTH DISABLED in dev mode — all routes open (AUTH_DISABLED=true)")
     else:
         actual_key = auth_key or os.urandom(32).hex()
+        app.state.api_key = actual_key
         if not auth_key:
             logger.warning("WARNING: TRADING_ENGINE_API_KEY not set. Generated ephemeral key for this process. Set TRADING_ENGINE_API_KEY for stable auth.")
         
         from fastapi import Request
         from fastapi.responses import JSONResponse
+        from starlette.routing import Match
+
+        def _is_api_route(scope) -> bool:
+            for r in app.routes:
+                if getattr(r, "name", "") == "serve_spa" or getattr(r, "path", "") == "/{full_path:path}":
+                    continue
+                match, _ = r.matches(scope)
+                if match == Match.FULL:
+                    return True
+            return False
 
         @app.middleware("http")
         async def api_key_auth_middleware(request: Request, call_next):
             path = request.url.path
-            # Allow only Swagger docs, root redirect, and health endpoints without authentication
-            if path in ("/", "/docs", "/redoc", "/openapi.json", "/health", "/api/health"):
+            accept = request.headers.get("accept", "")
+            # Allow Swagger docs, health checks, and static assets
+            if path in ("/", "/docs", "/redoc", "/openapi.json", "/health", "/healthz", "/api/health"):
+                return await call_next(request)
+            if path.startswith(("/assets/", "/static/")) or path in ("/favicon.ico", "/manifest.webmanifest"):
+                return await call_next(request)
+            # Only allow browser SPA navigation on GET/HEAD for non-API routes
+            if (
+                request.method in ("GET", "HEAD")
+                and "text/html" in accept
+                and not request.scope.get("_had_api_prefix")
+                and not path.startswith("/ws")
+                and not _is_api_route(request.scope)
+            ):
                 return await call_next(request)
             
             auth_header = request.headers.get("Authorization")
-            if not auth_header or not auth_header.startswith("Bearer "):
+            token = ""
+            if auth_header and auth_header.startswith("Bearer "):
+                token = auth_header.split(" ", 1)[1]
+            elif request.query_params.get("api_key"):
+                # Allow query param for browser SSE (EventSource cannot set Authorization headers)
+                token = request.query_params.get("api_key", "")
+            if not token:
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Missing or invalid Authorization header. Expected 'Bearer <key>'"}
                 )
             
-            token = auth_header.split(" ", 1)[1]
             if token != actual_key:
                 return JSONResponse(
                     status_code=403,
@@ -818,6 +858,26 @@ def create_app(title: str = "Trading Engine API") -> FastAPI:
                 
             return await call_next(request)
         logger.info("API key bearer validation enabled")
+
+    class _StripApiPrefixMiddleware:
+        """Pure ASGI middleware that strips /api prefix for both HTTP and WebSocket scopes."""
+        def __init__(self, asgi_app):
+            self.app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] in ("http", "websocket"):
+                path = scope.get("path", "")
+                if path == "/api" or path.startswith("/api/"):
+                    scope = dict(scope)
+                    scope["_had_api_prefix"] = True
+                    new_path = path[4:] or "/"
+                    scope["path"] = new_path
+                    raw_path = scope.get("raw_path")
+                    if raw_path:
+                        scope["raw_path"] = new_path.encode("utf-8")
+            await self.app(scope, receive, send)
+
+    app.add_middleware(_StripApiPrefixMiddleware)
 
     app.include_router(signals.router)
     app.include_router(portfolio.router)
@@ -924,7 +984,7 @@ def create_app(title: str = "Trading Engine API") -> FastAPI:
     app.include_router(split_order_router)
     app.include_router(pnltracker_router)
     app.include_router(security_dashboard_router)
-    # security_routes_router removed — its endpoints duplicate security_dashboard_router
+    app.include_router(security_admin_router)
     # and were silently overwritten; consolidate into security_dashboard only
     app.include_router(gtt_router)
     app.include_router(python_strategy_router)
@@ -943,11 +1003,22 @@ def create_app(title: str = "Trading Engine API") -> FastAPI:
     app.include_router(playground_router)
     app.include_router(whatsapp_router)
     app.include_router(strategy_portfolio_router)
-    app.include_router(security_admin_router)
     app.include_router(symbols_router)
+
+    _frontend_dist = os.path.realpath(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")
+    )
 
     @app.get("/")
     async def root():
+        index_candidates = [
+            os.path.join(_frontend_dist, "index.html"),
+            os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist", "index.html"),
+            os.path.join(os.getcwd(), "frontend", "dist", "index.html"),
+        ]
+        for p in index_candidates:
+            if os.path.isfile(p):
+                return FileResponse(p)
         return RedirectResponse(url="/docs")
 
     @app.get("/health")
@@ -1039,6 +1110,23 @@ def create_app(title: str = "Trading Engine API") -> FastAPI:
     @app.get("/scheduler/history")
     async def scheduler_history(job: str = "", limit: int = 20):
         return get_run_history(job_name=job or None, limit=limit)
+
+    if os.path.isdir(_frontend_dist):
+        from fastapi.staticfiles import StaticFiles
+        from fastapi import HTTPException
+
+        assets_dir = os.path.join(_frontend_dist, "assets")
+        if os.path.isdir(assets_dir):
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str, request: Request):
+            if full_path.startswith(("api/", "ws/")) or request.scope.get("_had_api_prefix"):
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = os.path.realpath(os.path.join(_frontend_dist, full_path))
+            if candidate.startswith(_frontend_dist + os.sep) and os.path.isfile(candidate):
+                return FileResponse(candidate)
+            return FileResponse(os.path.join(_frontend_dist, "index.html"))
 
     return app
 

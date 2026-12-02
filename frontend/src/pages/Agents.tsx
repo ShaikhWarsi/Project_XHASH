@@ -3,7 +3,7 @@ import Card from '../components/ui/Card'
 import { Brain, TrendingUp, Shield, Eye, Percent } from 'lucide-react'
 import { useToastStore } from '../store/toast'
 import { usePersonas } from '../hooks/usePersonas'
-import { api, placeOrder, fetchRiskMetrics, fetchPositions } from '../api/client'
+import { api, streamPost, placeOrder, fetchRiskMetrics, fetchPositions } from '../api/client'
 import ConfirmOrderModal from '../components/ui/ConfirmOrderModal'
 import { pushLog } from '../components/LastActionLog'
 
@@ -60,11 +60,9 @@ export default function Agents() {
     abortRef.current = abort
 
     try {
-      const res = await fetch('/api/hedge-fund/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: abort.signal,
-        body: JSON.stringify({
+      const res = await streamPost(
+        '/hedge-fund/run',
+        {
           tickers: [selectedTicker],
           start_date: new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10),
           end_date: new Date().toISOString().slice(0, 10),
@@ -76,9 +74,9 @@ export default function Agents() {
             data: { agent_key: a.key },
           })),
           graph_edges: [],
-        }),
-      })
-      if (!res.ok) throw new Error(`API error: ${res.status}`)
+        },
+        abort.signal,
+      )
 
       const reader = res.body!.getReader()
       const decoder = new TextDecoder()

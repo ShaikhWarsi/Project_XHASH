@@ -140,7 +140,7 @@ export default function FactorZoo() {
                 <div className="flex gap-1">
                   <button onClick={() => addToast(`Applied "${combo.name}" combination (${combo.factors})`, 'info')}
                     className="text-[8px] bg-[var(--accent-blue)] text-white border-0 px-1.5 py-0.5 cursor-pointer rounded-sm">Apply</button>
-                  <button onClick={async () => { try { await api.post('/alphas/combos/apply', { combo: combo.name }); addToast(`Applied "${combo.name}" combination (${combo.factors})`, 'info') } catch { addToast('Failed to apply combo', 'error') } }}
+                  <button onClick={() => addToast(`Selected "${combo.name}" (${combo.factors}) for backtest`, 'info')}
                     className="text-[8px] border border-default text-primary px-1.5 py-0.5 cursor-pointer rounded-sm bg-transparent">Add All to Backtest</button>
                 </div>
               </div>
@@ -159,10 +159,10 @@ export default function FactorZoo() {
                       </div>
                       <div className="text-[8px] text-primary mt-0.5 truncate">{(a.meta?.theme || []).slice(0, 2).join(', ')}</div>
                       <div className="absolute inset-0 bg-black/70 rounded hidden group-hover:flex flex-col items-center justify-center gap-1">
-                        <button onClick={async (e) => { e.stopPropagation(); try { await api.post(`/alphas/${a.id}/add-to-backtest`); addToast(`Alpha ${a.id} added to backtest config`, 'info') } catch { addToast('Failed to add alpha', 'error') } }}
-                          className="text-[8px] bg-[var(--accent-blue)] text-white border-0 px-2 py-0.5 cursor-pointer rounded-sm">Add to Backtest</button>
-                        <button onClick={async (e) => { e.stopPropagation(); try { await api.post(`/alphas/${a.id}/plot`); addToast(`Alpha ${a.id} plotted`, 'info') } catch { addToast('Failed to plot alpha', 'error') } }}
-                          className="text-[8px] bg-transparent border border-white text-white px-2 py-0.5 cursor-pointer rounded-sm">Plot on Chart</button>
+                        <button onClick={async (e) => { e.stopPropagation(); try { const { data } = await api.get(`/alphas/${a.id}/bench`); addToast(`Benchmarked ${a.id}: IC ${data.metrics?.information_coefficient ?? 0}`, 'info') } catch { addToast('Failed to benchmark alpha', 'error') } }}
+                          className="text-[8px] bg-[var(--accent-blue)] text-white border-0 px-2 py-0.5 cursor-pointer rounded-sm">Benchmark</button>
+                        <button onClick={(e) => { e.stopPropagation(); viewSource(a.id) }}
+                          className="text-[8px] bg-transparent border border-white text-white px-2 py-0.5 cursor-pointer rounded-sm">View Source</button>
                       </div>
                     </div>
                   ))}

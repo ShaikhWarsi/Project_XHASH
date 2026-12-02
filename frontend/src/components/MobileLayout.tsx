@@ -10,7 +10,7 @@ const TABS = [
   { label: 'Chart', path: '/markets/chart', icon: CandlestickChart },
   { label: 'Portfolio', path: '/trading/portfolio', icon: Wallet },
   { label: 'Orders', path: '/trading/orders', icon: ArrowLeftRight },
-  { label: 'Agents', path: '/ai/council', icon: Bot },
+  { label: 'Agents', path: '/ai/persona-council', icon: Bot },
   { label: 'Watchlist', path: '/markets/watchlist', icon: Star },
   { label: 'Settings', path: '/settings', icon: Settings },
 ]

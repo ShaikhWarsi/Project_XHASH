@@ -3,6 +3,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useConnectionStore } from '../store/connection'
 import { usePortfolioStore } from '../store/portfolio'
 import { api } from '../api/client'
+import { getWidgetRefreshSettings } from '../utils/settings'
 import AIBriefing from './AIBriefing'
 import VoiceCommandButton from './VoiceCommandButton'
 import ConnectionStatus from './ConnectionStatus'
@@ -97,11 +98,16 @@ export default function StatusBar() {
         setLatency(elapsed)
         if (res.status === 200) {
           setAPI('connected')
-          const sig = await api.get('/signals/count').then((r) => r.data).catch(() => null)
+          const [sig, detailed] = await Promise.all([
+            api.get('/signals/count').then((r) => r.data).catch(() => null),
+            api.get('/health/detailed').then((r) => r.data).catch(() => null),
+          ])
           const sigCount = sig && typeof sig.count === 'number' ? sig.count : 0
           setStatus((prev) => ({ ...prev, api: true, signals: sigCount }))
-          setCpuUsage(Math.round(30 + Math.random() * 40))
-          setMemUsage(Math.round(40 + Math.random() * 30))
+          const cpu = detailed?.system?.cpu_percent ?? detailed?.cpu_percent ?? null
+          const mem = detailed?.system?.memory_percent ?? detailed?.memory_percent ?? null
+          if (typeof cpu === 'number') setCpuUsage(Math.round(cpu))
+          if (typeof mem === 'number') setMemUsage(Math.round(mem))
         } else {
           setAPI('disconnected')
           setStatus({ api: false, portfolio: 0, signals: 0, portfolioValue: '', ordersCount: 0 })
@@ -113,7 +119,8 @@ export default function StatusBar() {
       }
     }
     check()
-    const interval = setInterval(check, 30000)
+    const refreshMs = Math.max(5000, getWidgetRefreshSettings().intervalMs || 30000)
+    const interval = setInterval(check, refreshMs)
     return () => clearInterval(interval)
   }, [setAPI])
 

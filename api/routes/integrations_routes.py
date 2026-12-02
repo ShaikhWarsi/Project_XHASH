@@ -95,7 +95,7 @@ async def _send_telegram(bot_token: str, chat_id: str, title: str, message: str,
         return {"success": False, "message": "Bot token or chat_id not configured"}
     emoji_map = {"info": "ℹ️", "warning": "⚠️", "critical": "🚨", "success": "✅"}
     text = f"{emoji_map.get(level, '')} *{title}*\n\n{message}"
-    return await api_services.telegram_bot_service.send_alert(bot_token, chat_id, text)
+    return await telegram_bot_service.send_alert(bot_token, chat_id, text)
 
 
 async def _send_email(config: dict, title: str, message: str) -> dict[str, Any]:

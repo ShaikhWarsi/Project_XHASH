@@ -224,6 +224,25 @@ export function getAuthHeaders(): Record<string, string> {
   return headers
 }
 
+export async function streamPost(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const url = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText)
+    throw new Error(errText || `HTTP ${res.status}`)
+  }
+  return res
+}
+
 export async function fetchPortfolio(): Promise<PortfolioState> {
   const { data } = await api.get('/portfolio')
   return data
@@ -309,7 +328,8 @@ export function connectDashboardSSE(
   let gen = 0
 
   function createConnection(): EventSource {
-    const source = new EventSource('/api/stream/live')
+    const keyParam = _apiKey ? `?api_key=${encodeURIComponent(_apiKey)}` : ''
+    const source = new EventSource(`/api/stream/live${keyParam}`)
     const myGen = ++gen
     let hasEverConnected = false
 

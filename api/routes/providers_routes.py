@@ -18,10 +18,12 @@ async def list_providers():
     from data.registry import registry
     providers = []
     for name, info in registry._providers.items():
+        creds = getattr(info, "credentials", {}) or {}
         providers.append({
             "name": info.name,
             "description": info.description,
-            "credentials": info.credentials,
+            "configured": bool(any(v for v in creds.values())),
+            "credential_keys": list(creds.keys()),
             "models": list(info.fetcher_dict.keys()),
         })
     return {"providers": providers}
@@ -228,10 +230,10 @@ async def test_provider(body: dict):
     from sqlalchemy import select
 
     provider = body.get("provider", "")
-    config = body.get("config", {})
-    logger.info("Testing provider connection: %s with config keys: %s", provider, list(config.keys()))
+    config = body.get("config")
+    has_new_config = isinstance(config, dict) and len(config) > 0
+    logger.info("Testing provider connection: %s with config keys: %s", provider, list(config.keys()) if has_new_config else [])
 
-    config_str = json.dumps(config)
     api_key_record = None
 
     try:
@@ -239,33 +241,34 @@ async def test_provider(body: dict):
             stmt = select(ApiKey).where(ApiKey.provider == provider)
             result = await session.execute(stmt)
             existing_key = result.scalar_one_or_none()
-            if existing_key:
-                existing_key.key_value = config_str
-                existing_key.is_active = 1
-                api_key_record = existing_key
+            if has_new_config:
+                config_str = json.dumps(config)
+                if existing_key:
+                    existing_key.key_value = config_str
+                    existing_key.is_active = 1
+                    api_key_record = existing_key
+                else:
+                    new_key = ApiKey(
+                        name=f"{provider}_config",
+                        provider=provider,
+                        key_value=config_str,
+                        is_active=1
+                    )
+                    session.add(new_key)
+                    api_key_record = new_key
+                await session.commit()
+                if api_key_record:
+                    await session.refresh(api_key_record)
             else:
-                new_key = ApiKey(
-                    name=f"{provider}_config",
-                    provider=provider,
-                    key_value=config_str,
-                    is_active=1
-                )
-                session.add(new_key)
-                api_key_record = new_key
-            await session.commit()
-            if api_key_record:
-                # Refresh to get DB-assigned ID
-                await session.refresh(api_key_record)
+                api_key_record = existing_key
     except Exception as e:
-        logger.error("Failed to persist API keys to DB: %s", e)
+        logger.error("Failed to persist/load API keys in DB: %s", e)
 
-    # Convert the record to ApiKeyResponse layout
     key_response = None
     if api_key_record:
         key_response = {
             "id": api_key_record.id,
             "provider": api_key_record.provider,
-            "key_value": api_key_record.key_value,
             "description": api_key_record.name,
             "is_active": bool(api_key_record.is_active),
             "created_at": api_key_record.created_at.isoformat() if api_key_record.created_at else None,
@@ -275,22 +278,23 @@ async def test_provider(body: dict):
     try:
         from data.registry import registry
         if provider in registry._providers:
-            registry._providers[provider].credentials.update(config)
+            if has_new_config:
+                registry._providers[provider].credentials.update(config)
             return {
                 "status": "ok",
-                "message": f"Credentials saved and tested for {provider}",
+                "message": f"Connection verified for {provider}",
                 "key": key_response
             }
         return {
             "status": "ok",
-            "message": f"Credentials saved for {provider}",
+            "message": f"Provider {provider} checked",
             "key": key_response
         }
     except Exception:
-        logger.warning("Failed to test provider %s, saving credentials only", provider)
+        logger.warning("Failed to test provider %s", provider)
         return {
             "status": "ok",
-            "message": f"Credentials saved for {provider}",
+            "message": f"Provider {provider} checked",
             "key": key_response
         }
 

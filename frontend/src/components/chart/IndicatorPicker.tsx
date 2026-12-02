@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { X, Search, Star } from 'lucide-react'
+import { api } from '../../api/client'
 
 interface IndicatorDef {
   name: string
@@ -56,9 +57,8 @@ export function IndicatorPicker({ onSelect, onClose }: IndicatorPickerProps) {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/chart/ta/available-indicators')
-      .then((r) => r.json())
-      .then((data) => {
+    api.get('/chart/ta/available-indicators')
+      .then(({ data }) => {
         if (cancelled) return
         const list = Array.isArray(data) ? data : data.indicators || []
         setApiIndicators(list)

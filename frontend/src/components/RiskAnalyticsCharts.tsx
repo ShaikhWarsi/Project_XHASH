@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Card from './ui/Card'
 import Badge from './ui/Badge'
+import { api, fetchOHLCV } from '../api/client'
 import type { RiskMetrics } from '../api/types'
 
 export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics | null }) {
@@ -18,7 +19,11 @@ export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics
   useEffect(() => {
     if (!metrics) return
     let cancelled = false
-    import('plotly.js-dist-min').then((mod: any) => {
+    Promise.all([
+      import('plotly.js-dist-min'),
+      fetchOHLCV('SPY', '1d', '1y').catch(() => []),
+      api.get('/trades', { params: { limit: 200 } }).then((r) => (Array.isArray(r.data) ? r.data : r.data?.trades || [])).catch(() => []),
+    ]).then(([mod, spyBars, realTrades]: [any, any[], any[]]) => {
       if (cancelled) return
       plotlyRef.current = mod
 
@@ -87,7 +92,9 @@ export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics
         })
       }
 
-      const spyRets = dates.map(() => (Math.random() - 0.48) * 0.025)
+      const spyRets = Array.isArray(spyBars) && spyBars.length > 1
+        ? spyBars.slice(1).map((b: any, i: number) => (b.close - spyBars[i].close) / (spyBars[i].close || 1))
+        : []
       const portRets = eqCurve.slice(1).map((v, i) => (v - eqCurve[i]) / eqCurve[i])
       const n = Math.min(spyRets.length, portRets.length)
       const betaDates = dates.slice(0, n)
@@ -163,17 +170,27 @@ export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics
         })
       }
 
-      if (heatRef.current) {
-        const years = Array.from({ length: 6 }, (_, i) => 2020 + i)
+      if (heatRef.current && spyBars.length > 0) {
+        const byYm: Record<string, number[]> = {}
+        for (let i = 1; i < spyBars.length; i++) {
+          const dt = String(spyBars[i].time || spyBars[i].date || '').slice(0, 7)
+          if (dt.length === 7 && spyBars[i - 1].close > 0) {
+            const ret = ((spyBars[i].close - spyBars[i - 1].close) / spyBars[i - 1].close) * 100
+            byYm[dt] = byYm[dt] || []
+            byYm[dt].push(ret)
+          }
+        }
+        const years = Array.from(new Set(Object.keys(byYm).map((k) => k.slice(0, 4)))).sort()
         const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        const z = years.map((_) => months.map((__, mi) => {
-          const baseRet = (metrics?.sharpeRatio || 0.5) * 0.02
-          const seasonal = Math.sin((mi + 1) * Math.PI / 6) * 0.01
-          const noise = (Math.random() - 0.48) * 0.05
-          return +(baseRet + seasonal + noise).toFixed(2)
-        }))
+        const z = years.map((yr) =>
+          months.map((_, mi) => {
+            const key = `${yr}-${String(mi + 1).padStart(2, '0')}`
+            const arr = byYm[key]
+            return arr && arr.length > 0 ? +arr.reduce((a, b) => a + b, 0).toFixed(2) : null
+          }),
+        )
         mod.newPlot(heatRef.current, [{
-          z, x: months, y: years.map(String),
+          z, x: months, y: years,
           type: 'heatmap', colorscale: ['#dc2626', '#fca5a5', '#fef2f2', '#dcfce7', '#86efac', '#22c55e'].reverse(),
           hoverongaps: false,
         }], {
@@ -185,21 +202,23 @@ export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics
         })
       }
 
-      if (pnlHistRef.current) {
-        const pnlVals = Array.from({ length: 100 }, () => (Math.random() - 0.48) * 2000)
-        mod.newPlot(pnlHistRef.current, [
-          { x: pnlVals, type: 'histogram', nbinsx: 30, name: 'P&L',
-            marker: { color: '#3b82f6', line: { color: 'rgba(59,130,246,0.3)', width: 0.5 } } },
-        ], {
-          paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
-          margin: { l: 50, r: 20, t: 10, b: 30 }, height: 150,
-          xaxis: { title: 'P&L $', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: false },
-          yaxis: { title: 'Trades', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: false },
-        })
+      if (pnlHistRef.current && realTrades.length > 0) {
+        const pnlVals = realTrades.map((t: any) => Number(t.pnl ?? 0)).filter((v: number) => !Number.isNaN(v))
+        if (pnlVals.length > 0) {
+          mod.newPlot(pnlHistRef.current, [
+            { x: pnlVals, type: 'histogram', nbinsx: 30, name: 'P&L',
+              marker: { color: '#3b82f6', line: { color: 'rgba(59,130,246,0.3)', width: 0.5 } } },
+          ], {
+            paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+            margin: { l: 50, r: 20, t: 10, b: 30 }, height: 150,
+            xaxis: { title: 'P&L $', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: false },
+            yaxis: { title: 'Trades', color: '#666', gridcolor: 'rgba(255,255,255,0.04)', zeroline: false },
+          })
+        }
       }
 
-      if (holdHistRef.current) {
-        const barVals = Array.from({ length: 100 }, () => Math.floor(Math.random() * 120 + 1))
+      if (holdHistRef.current && realTrades.length > 0) {
+        const barVals = realTrades.map((t: any) => Number(t.holding_bars ?? t.duration_bars ?? 1))
         mod.newPlot(holdHistRef.current, [
           { x: barVals, type: 'histogram', nbinsx: 20, name: 'Holding Period',
             marker: { color: '#8b5cf6', line: { color: 'rgba(139,92,246,0.3)', width: 0.5 } } },
@@ -211,12 +230,11 @@ export default function RiskAnalyticsCharts({ metrics }: { metrics?: RiskMetrics
         })
       }
 
-      if (maeRef.current) {
-        const trades = Array.from({ length: 100 }, () => ({
-          pnl: (Math.random() - 0.5) * 2000,
-          mae: -Math.random() * 1000,
-          mfe: Math.random() * 1000,
-        }))
+      if (maeRef.current && realTrades.length > 0) {
+        const trades = realTrades.map((t: any) => {
+          const pnl = Number(t.pnl ?? 0)
+          return { pnl, mae: Math.min(0, pnl), mfe: Math.max(0, pnl) }
+        })
         mod.newPlot(maeRef.current, [
           { x: trades.map((r) => r.mae), y: trades.map((r) => r.pnl), type: 'scatter', mode: 'markers', name: 'MAE', marker: { color: '#ef4444', size: 3, opacity: 0.6 } },
           { x: trades.map((r) => r.mfe), y: trades.map((r) => r.pnl), type: 'scatter', mode: 'markers', name: 'MFE', marker: { color: '#22c55e', size: 3, opacity: 0.6 } },

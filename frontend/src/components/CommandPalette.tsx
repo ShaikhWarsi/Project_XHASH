@@ -75,8 +75,8 @@ const ACTION_COMMANDS: Command[] = [
   { id: 'quick-alert', label: 'Create Alert', path: '/alerts', category: 'Actions', action: '\u21E5', description: 'Set up price or signal alert' },
   { id: 'quick-screener', label: 'Run Screener', path: '/markets/screener', category: 'Actions', action: '\u21E5', description: 'Screen markets by criteria' },
   { id: 'switch-symbol', label: 'Switch Symbol', path: '/markets/chart', category: 'Actions', action: '\u21E5', description: 'Open prompt to switch active symbol' },
-  { id: 'search-help', label: 'Search Help', path: '/help', category: 'Actions', action: '\u21E5', description: 'Navigate to help center' },
-  { id: 'run-command', label: 'Run Command', path: '/terminal', category: 'Actions', action: '\u21E5', description: 'Show input for custom command' },
+  { id: 'search-help', label: 'Search Help', path: '/settings', category: 'Actions', action: '\u21E5', description: 'Navigate to settings & shortcuts' },
+  { id: 'run-command', label: 'Run Command', path: '/', category: 'Actions', action: '\u21E5', description: 'Go to main terminal dashboard' },
   { id: 'chart-mode', label: 'Switch to Chart Mode', path: '__mode_chart', category: 'Actions', action: '\u21E5', description: 'Switch interface to chart mode' },
 ]
 

@@ -103,8 +103,8 @@ export default function ActivityFeed({ maxItems = 100 }: { maxItems?: number }) 
     if (paused) return
     const fetchAudit = async () => {
       try {
-        const res = await api.get('/audit/events')
-        const events: unknown[] = res.data.events || res.data || []
+        const res = await api.get('/audit/logs')
+        const events: unknown[] = res.data.logs || []
         if (events.length === 0) return
         const newActivities: Activity[] = events.slice(0, 5).map((ev: any, i: number) => ({
           id: `audit-${ev.id || Date.now()}-${i}`,

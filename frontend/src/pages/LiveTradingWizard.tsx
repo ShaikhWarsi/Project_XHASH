@@ -3,6 +3,7 @@ import Card from '../components/ui/Card'
 import Badge from '../components/ui/Badge'
 import { useToastStore } from '../store/toast'
 import { fmtCurrency } from '../utils/format'
+import { api } from '../api/client'
 
 type Step = 'welcome' | 'broker' | 'credentials' | 'review' | 'checklist' | 'done'
 
@@ -79,21 +80,24 @@ export default function LiveTradingWizard() {
   const handleConnect = async () => {
     setTesting(true)
     try {
-      const res = await fetch('/api/providers/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: selectedBroker?.id, config: creds, testnet: testnet || undefined }),
+      const cfg = {
+        ...creds,
+        ...(testnet ? { paper: 'true', sandbox: 'true' } : {}),
+      }
+      const { data } = await api.post('/broker/connect', {
+        provider: selectedBroker?.id,
+        config: cfg,
+        risk_limit: Number(riskLimit) || 5000,
       })
-      const data = await res.json()
-      if (data.status === 'ok') {
+      if (data.status === 'ok' || data.connected) {
         addToast(`Connected to ${selectedBroker?.name} successfully`, 'success')
         setConnected(true)
         setStep('review')
       } else {
         addToast(data.message || 'Connection failed', 'error')
       }
-    } catch {
-      addToast('Connection test failed — check credentials', 'error')
+    } catch (err: any) {
+      addToast(err?.response?.data?.detail || 'Connection test failed — check credentials', 'error')
     }
     setTesting(false)
   }

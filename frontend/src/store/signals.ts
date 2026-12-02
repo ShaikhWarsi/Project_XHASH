@@ -24,7 +24,6 @@ export const useSignalStore = create<SignalStore>()(
         try {
           const signals = await fetchSignals()
           set({ signals, loading: false })
-          eventBus.emit(EVENTS.REFRESH_REQUESTED, signals)
         } catch (err) {
           set({ error: String(err), loading: false })
         }
@@ -35,7 +34,6 @@ export const useSignalStore = create<SignalStore>()(
           const merged = s.signals ? { ...s.signals, ...incoming } : incoming
           return { signals: merged }
         })
-        eventBus.emit(EVENTS.REFRESH_REQUESTED, incoming)
       },
     }),
     {

@@ -24,4 +24,5 @@ export const EVENTS = {
   THEME_CHANGED: 'theme:changed',
   TAB_CHANGED: 'tab:changed',
   REFRESH_REQUESTED: 'refresh:requested',
+  ALERT_TRIGGERED: 'alert:triggered',
 } as const
